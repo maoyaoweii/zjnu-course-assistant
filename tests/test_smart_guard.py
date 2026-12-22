@@ -177,6 +177,59 @@ class SmartGuardTests(unittest.TestCase):
         core.fetch_choosed_list.side_effect = TimeoutError()
         self.blocked()
 
+    def bind_preview(self):
+        from types import SimpleNamespace
+        self.expected["jxbId"] = "target"
+        section = self.service._normalize_class(1, "新课", self.section, self.course)
+        self.service._smart_active[0] = SimpleNamespace(
+            target=tuple(self.service._get_target(0)), finished=True,
+            classes={"A": ({"classes": [section]}, 0)})
+        self.section["do_jxb_id"] = "fresh-target"
+
+    def test_rotated_operation_id_is_refreshed_for_one_verified_section(self):
+        self.bind_preview()
+        self.assertTrue(self.service.choose_class(self.payload)["ok"])
+        core.execute_choose.assert_called_once()
+        self.assertEqual(core.execute_choose.call_args.args[0], "fresh-target")
+
+    def test_cannot_rebind_a_different_section_or_unknown_preview(self):
+        self.bind_preview()
+        self.blocked(doJxbId="wrong-preview")
+        self.blocked(smartSelection=self.expected | {"jxbId":"different"})
+        self.service._smart_active[0].finished = False
+        self.blocked()
+        self.service._smart_active[0].finished = True
+        self.course["jxb_id"] = "different"
+        self.blocked()
+        self.course["jxb_id"] = "target"
+        self.section["jxb_id"] = "different"
+        self.blocked()
+
+    def test_rotated_id_does_not_override_capacity_or_time(self):
+        self.bind_preview()
+        self.course["yxzrs"] = "30"
+        self.blocked()
+        self.course["yxzrs"] = "10"
+        self.section["sksj"] = "星期四第1节{1-2周}"
+        self.blocked()
+
+    def test_withdraw_refreshes_only_the_confirmed_row(self):
+        self.enrolled.update(sfktk="1", do_jxb_id="fresh-withdraw")
+        confirm = dict(session=self.expected["session"], jxbId="prior", classNo="10001", name="原有课")
+        payload = dict(kchId="X", doJxbId="expired", withdrawSelection=confirm)
+        core.execute_withdraw.return_value = core.execute_choose.return_value
+        for wrong in ({"session":"old"}, {"jxbId":"other"}, {"classNo":"10002"}, {"name":"新课"}):
+            with self.assertRaises(ValueError):
+                self.service.withdraw_class(payload | {"withdrawSelection":confirm | wrong})
+        self.enrolled["sfktk"] = "0"
+        with self.assertRaises(ValueError):
+            self.service.withdraw_class(payload)
+        core.execute_withdraw.assert_not_called()
+        self.enrolled["sfktk"] = "1"
+        self.service.withdraw_class(payload)
+        core.execute_withdraw.assert_called_once()
+        self.assertEqual(core.execute_withdraw.call_args.args[:2], ("fresh-withdraw", "X"))
+
     def test_ordinary_choose_still_uses_existing_flow(self):
         del self.payload["smartSelection"]
         self.assertTrue(self.service.choose_class(self.payload)["ok"])

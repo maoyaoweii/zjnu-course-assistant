@@ -67,7 +67,12 @@ export function createTimetableFeature({ state, getApp }) {
       row.kchId === entry.kchId && row.doJxbId === entry.doJxbId);
     if (!current) throw new Error("当前课表已变化，请重新核对要退选的教学班。");
     if (String(current.sfktk) !== "1") throw new Error("该课程当前不允许退课。");
-    return submitClass(true, { kchId: current.kchId, doJxbId: current.doJxbId }, current.name, current.classNo);
+    const payload = { kchId: current.kchId, doJxbId: current.doJxbId };
+    if (current.jxbId && state.bootstrap?.smartSession) {
+      payload.withdrawSelection = { session:state.bootstrap.smartSession, jxbId:current.jxbId,
+        classNo:current.classNo, name:current.name };
+    }
+    return submitClass(true, payload, current.name, current.classNo);
   }
 
   async function chooseOrWithdrawClass(categoryId, course, item) {

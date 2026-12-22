@@ -66,7 +66,7 @@ internal sealed class Service : IDisposable
         finally { child.Dispose(); }
     }
 
-    private string Get(string path, bool withCookie, int timeout)
+    private HttpWebRequest Request(string path, bool withCookie, int timeout)
     {
         var request = (HttpWebRequest)WebRequest.Create(new Uri(Origin, path));
         request.Proxy = null;
@@ -77,6 +77,31 @@ internal sealed class Service : IDisposable
             request.CookieContainer = new CookieContainer();
             request.CookieContainer.Add(Origin, new Cookie(CookieName, Token, "/"));
         }
+        return request;
+    }
+
+    public void CheckPlanner()
+    {
+        string assets = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, @"jwxt\web\static\assets");
+        string[] kernels = Directory.GetFiles(assets, "planner-*.wasm");
+        if (kernels.Length != 1) throw new InvalidDataException("Missing or ambiguous planner");
+        string path = "/assets/" + Path.GetFileName(kernels[0]);
+        Check(path, HttpStatusCode.Forbidden);
+        var request = Request(path, true, 4000);
+        using (var response = (HttpWebResponse)request.GetResponse())
+        using (var reader = new BinaryReader(response.GetResponseStream()))
+        {
+            if (response.StatusCode != HttpStatusCode.OK ||
+                response.ContentType != "application/wasm" ||
+                response.ContentLength != new FileInfo(kernels[0]).Length ||
+                reader.ReadUInt32() != 0x6d736100 || reader.ReadUInt32() != 1)
+                throw new InvalidDataException("Invalid WebAssembly response");
+        }
+    }
+
+    private string Get(string path, bool withCookie, int timeout)
+    {
+        var request = Request(path, withCookie, timeout);
         using (var response = (HttpWebResponse)request.GetResponse())
         using (var reader = new StreamReader(response.GetResponseStream()))
         {
@@ -356,6 +381,7 @@ internal static class Program
                     Console.WriteLine("WebView2 " + CoreWebView2Environment.GetAvailableBrowserVersionString());
                     service.Start(true).GetAwaiter().GetResult();
                     service.Check("/");
+                    service.CheckPlanner();
                     service.Check("/api/bootstrap");
                     service.Check("/api/bootstrap", HttpStatusCode.Forbidden);
                     service.Check(Service.ClosePath);
@@ -364,7 +390,7 @@ internal static class Program
                     service.Check("/api/term-timetable?year=2025&term=1", HttpStatusCode.Unauthorized);
                     service.Check("/api/exams?year=2025&term=1", HttpStatusCode.Unauthorized);
                     Console.WriteLine("PASS " + service.Origin +
-                        " page, API, grades, timetable, exams, close check, access isolation");
+                        " page, WebAssembly, API, grades, timetable, exams, close check, access isolation");
                 }
                 else
                 {

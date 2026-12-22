@@ -1,3 +1,4 @@
+import { groupCoverage } from "./completion.js";
 import { Check, Search } from "lucide-react";
 import { kindLabels, kindSummary, relevantGroups } from "./requirements.js";
 
@@ -38,24 +39,27 @@ export function NeedFilters({ sm }) {
   </div>;
 }
 
-function Line({ group, scan, chosen }) {
+function Line({ group, scan, chosen, available }) {
   const g = group;
-  const matched = new Set(scan.sections.filter(s => s.groupId === g.id).map(s => s.kchId)).size;
+  const coverage = groupCoverage(g, scan);
+  const matched = new Set(available.filter(s => s.groupId === g.id).map(s => s.kchId)).size;
   const picked = chosen.filter(s => s.groupId === g.id);
   const points = picked.reduce((n, s) => n + s.creditValue, 0);
   const shortfall = Math.max(0, Number((g.remaining - points).toFixed(5)));
   const status = g.requiresReview ? "节点待核对" : g.passed ? "已满足" : !g.remaining ? "预计满足" : "待补 " + g.remaining + " 分";
   const reason = !g.remaining ? "" : !g.catalog && !g.codes.length ? "暂无可确认的未修课号，请核对培养方案" :
     scan.table.currentCredit >= scan.table.maxCredit ? "本轮已达学分上限" :
-    !matched ? "本轮暂无匹配的可用教学班" :
-    !picked.length ? "有候选课，当前组合未选入" :
+    !matched && coverage === "partial" ? "相关课程未查完，暂不能判断是否有可选班" :
+    !matched && coverage === "outside" ? "本次未查询对应大类" :
+    !matched ? "本次已查范围内没有符合条件的教学班" :
+    !picked.length ? "已核对 " + matched + " 门可选课，当前组合未选入" :
     "拟选 " + picked.length + " 门 · " + points + " 分" + (shortfall ? "，仍差 " + shortfall + " 分" : "，预计补足");
   return <div className="sm-need-line">
     <div><strong>{g.name}</strong>
       <b className={g.remaining || g.requiresReview ? "sm-warn" : "sm-good"}>{status}</b></div>
     <p>{["已获 " + g.earned + " / " + g.required + " 分", g.studying && "在修 " + g.studying + " 分",
       g.selected && "本轮已选 " + g.selected + " 分"].filter(Boolean).join(" · ")}</p>
-    {reason && <span>{reason}</span>}
+    {reason && <span>{reason}{matched > 0 && coverage === "partial" && " · 仍有课程未查完"}</span>}
   </div>;
 }
 
@@ -63,14 +67,20 @@ export function NeedReport({ form, scan, plan }) {
   const rows = relevantGroups(scan.needs.requirements, form);
   const pending = rows.filter(g => g.remaining > 0 || g.requiresReview);
   const covered = rows.filter(g => !g.remaining && !g.requiresReview);
-  const render = g => <Line key={g.id} group={g} scan={scan} chosen={plan.chosen}/>;
+  const passed = covered.filter(g=>g.passed);
+  const expected = covered.filter(g=>!g.passed);
+  const render = g => <Line key={g.id} group={g} scan={scan} chosen={plan.chosen} available={plan.available}/>;
   return <section className="sm-report" aria-label="修读需求核对">
     <div className="sm-line"><h3>{kindSummary(form.kinds)}</h3><small>{rows.length} 个分项</small></div>
     {!rows.length && <p className="sm-warn">培养方案中未识别出对应分项。请打开「学业情况」核对分项原名，也可选「全部缺口」查看。</p>}
     {pending.map(render)}
-    {covered.length > 0 && <details open={!pending.length || covered.length <= 3}>
-      <summary>已满足或预计满足 · {covered.length} 项</summary>
-      {covered.map(render)}
+    {passed.length > 0 && <details open={!pending.length || passed.length <= 3}>
+      <summary>已满足 · {passed.length} 项</summary>
+      {passed.map(render)}
+    </details>}
+    {expected.length > 0 && <details open={expected.length <= 3}>
+      <summary>在修或已选通过后预计满足 · {expected.length} 项</summary>
+      {expected.map(render)}
     </details>}
     {pending.some(g => g.kinds.length > 1) && <p>同一分项含多种课程性质。缺口按整个分项计算，只匹配所选类别的课号。</p>}
     {pending.some(g => g.catalog) && <p>按 2026–2027 学年第二学期手册核对课号。请确认校区、专业禁选和开课备注。</p>}

@@ -5,27 +5,33 @@ function toError(data, response) {
   return error;
 }
 
-export async function apiGet(path) {
-  const response = await fetch(path);
-  const data = await response.json();
+async function readReply(response) {
+  let data;
+  try { data = await response.json(); }
+  catch (error) {
+    if (!response.ok) throw toError(null, response);
+    throw error;
+  }
   if (!response.ok) throw toError(data, response);
   return data;
 }
 
-export async function apiPost(path, payload) {
+export async function apiGet(path, {signal, headers} = {}) {
+  const response = await fetch(path, {signal, headers});
+  return readReply(response);
+}
+
+export async function apiPost(path, payload, {signal, headers} = {}) {
   const response = await fetch(path, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    signal,
+    headers: { ...headers, "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  const data = await response.json();
-  if (!response.ok) throw toError(data, response);
-  return data;
+  return readReply(response);
 }
 
 export async function apiPostEmpty(path) {
   const response = await fetch(path, { method: "POST" });
-  const data = await response.json();
-  if (!response.ok) throw toError(data, response);
-  return data;
+  return readReply(response);
 }

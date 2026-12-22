@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { planSections } from "../frontend/src/features/smart/planner.js";
+import { planSections, exclusionKey } from "../frontend/src/features/smart/planner.js";
 
 const table = Object.freeze({ maxCredit: 32, currentCredit: 0, entries: [] });
 function course(id, day, extra = {}) {
@@ -110,4 +110,13 @@ test("incomplete parsed times block new enrollments while preserving known occup
   assert.equal(result.unknownTimeCount,1);
   assert.deepEqual(result.chosen,[c]);
   assert.match(result.skipped[0].reason,/冲突/);
+});
+
+test("manual exclusions survive rotated operation IDs without excluding other sections",()=>{
+  const original=course("A",1);
+  const refreshed={...original,doJxbId:"new-A"};
+  const alternative=course("A",2,{doJxbId:"new-B",jxbId:"班A2"});
+  const result=planSections([refreshed,alternative],table,{excluded:[exclusionKey(original)]});
+  assert.deepEqual(keys(result),["new-B"]);
+  assert.equal(result.skipped[0].reason,"已手动排除");
 });

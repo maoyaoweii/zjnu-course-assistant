@@ -42,6 +42,24 @@ $tools = "$env:ANDROID_HOME\build-tools\34.0.0"
 if (-not (Test-Path "$tools\apksigner.bat")) { throw "Android SDK Build Tools 34.0.0 required" }
 $keystore = Join-Path $work 'assistant.p12'
 $secret = Join-Path $work 'assistant.dpapi'
+$previous = Join-Path $output '浙师大综合教务助手-2.5.apk'
+
+# With a previous local release, never silently create an incompatible signing key.
+function Get-AssistantSigningDigest([string] $ApkPath) {
+    $certs = & "$tools\apksigner.bat" verify --print-certs $ApkPath
+    if ($LASTEXITCODE) { throw 'Cannot verify the APK signing certificate.' }
+    $lines = @($certs | Select-String '^Signer #\d+ certificate SHA-256 digest: ([0-9a-fA-F]{64})$')
+    if ($lines.Count -ne 1) { throw 'Expected one APK signing certificate.' }
+    return $lines[0].Matches[0].Groups[1].Value
+}
+
+$previousDigest = $null
+if (Test-Path -LiteralPath $previous -PathType Leaf) {
+    $previousDigest = Get-AssistantSigningDigest $previous
+}
+if (-not (Test-Path -LiteralPath $keystore) -and ($previousDigest -or (Test-Path -LiteralPath $secret))) {
+    throw 'Restore the existing signing keystore before building an upgrade.'
+}
 Push-Location $PSScriptRoot
 try {
     if (-not (Test-Path -LiteralPath $secret)) {
@@ -68,13 +86,20 @@ try {
     $apk = Join-Path $work 'build/outputs/apk/release/ZJNUAssistant-release.apk'
     & "$tools\apksigner.bat" verify --verbose $apk
     if ($LASTEXITCODE) { throw 'Invalid signature' }
+    $badging = & "$tools\aapt.exe" dump badging $apk
+    if ($LASTEXITCODE -or -not ($badging -match "^package: name='cn\.local\.zjnu\.assistant' versionCode='26' versionName='2\.5\.1'")) {
+        throw 'Expected cn.local.zjnu.assistant version 2.5.1 (26).'
+    }
+    if ($previousDigest -and (Get-AssistantSigningDigest $apk) -ne $previousDigest) {
+        throw 'Signing certificate differs from the previous 2.5 release. Cannot install as an update.'
+    }
     & "$tools\zipalign.exe" -c 4 $apk
     if ($LASTEXITCODE) { throw 'Invalid APK alignment' }
     & $uv run --project $root --no-sync python -I -S verify.py $apk
     if ($LASTEXITCODE) { throw 'Offline APK integration checks failed' }
     if (-not $TestOnly) {
         [IO.Directory]::CreateDirectory($output) | Out-Null
-        $target = Join-Path $output '浙师大综合教务助手-2.3.apk'
+        $target = Join-Path $output '浙师大综合教务助手-2.5.1.apk'
         Copy-Item -LiteralPath $apk -Destination $target -Force
         Get-FileHash -LiteralPath $target -Algorithm SHA256
     }

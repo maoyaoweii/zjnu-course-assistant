@@ -46,6 +46,10 @@ def stage(work):
             include(ROOT, source.relative_to(ROOT))
         web = Path("jwxt/web/static")
         include(ROOT, web / "index.html")
+        planner = ROOT / "frontend/src/features/smart/planner.wasm"
+        kernels = list((ROOT / web / "assets").glob("planner-*.wasm"))
+        if len(kernels) != 1 or kernels[0].read_bytes() != planner.read_bytes():
+            raise ValueError("Missing or stale planner.wasm. Rebuild the UI with bun run build.")
         for source in (ROOT / web / "assets").iterdir():
             if source.suffix in {".css", ".js", ".woff2", ".ttf", ".png", ".svg", ".webp", ".woff", ".mjs", ".wasm", ".bcmap", ".pfb", ".otf"}:
                 include(ROOT, source.relative_to(ROOT))

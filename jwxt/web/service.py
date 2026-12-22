@@ -11,11 +11,16 @@ from jwxt.web.grab import GrabTaskMixin
 from jwxt.web.schedule import ScheduleMixin
 from jwxt.web.grades import GradesMixin
 from jwxt.web.term import TermMixin
+from jwxt.web.smart_read import SmartReadMixin
 
 LOGIN_URL = "https://jwxt.zjnu.edu.cn"
 
 
-class JWXTWebService(GrabTaskMixin, ScheduleMixin, GradesMixin, TermMixin):
+class SmartPreflightError(ValueError):
+    """A smart selection was rejected before the school write was called."""
+
+
+class JWXTWebService(GrabTaskMixin, ScheduleMixin, GradesMixin, TermMixin, SmartReadMixin):
     def __init__(self):
         self.mod = core
         self._new_smart_session()
@@ -469,6 +474,7 @@ class JWXTWebService(GrabTaskMixin, ScheduleMixin, GradesMixin, TermMixin):
                 self.big_list_cache = self.mod.fetch_big_list(
                     self._log_renderable, self._log_debug
                 )
+                self._clear_smart_reads()
                 self.course_info_cache = {}
                 self.course_search_cache = {}
                 self.class_cache = {}
@@ -1023,6 +1029,7 @@ class JWXTWebService(GrabTaskMixin, ScheduleMixin, GradesMixin, TermMixin):
 
     def _new_smart_session(self):
         # This nonce only identifies a login generation, including same-user re-logins.
+        self._clear_smart_reads()
         self._smart_account = self.mod.STUDENT_NUMBER if self.mod.is_authenticated else ""
         self._smart_session = secrets.token_urlsafe(24) if self._smart_account else ""
 
@@ -1034,7 +1041,7 @@ class JWXTWebService(GrabTaskMixin, ScheduleMixin, GradesMixin, TermMixin):
         if any(t.get("status") in {"waiting", "running"} for t in self.grab_tasks.values()):
             raise ValueError("请先停止等待中或运行中的抢课任务。")
 
-    def _fresh_smart_class(self, category_id, code, name, choose_id):
+    def _fresh_smart_class(self, category_id, code, name, choose_id, stable_id=""):
         # The regular class view joins the latest meeting info to cached counts.
         # For a mutation both sides must be current and joined by ID, never row order.
         target = self._get_target(category_id)
@@ -1053,7 +1060,16 @@ class JWXTWebService(GrabTaskMixin, ScheduleMixin, GradesMixin, TermMixin):
             for detail in rows:
                 class_ids = {str(r["jxb_id"]) for r in (clz, detail) if r.get("jxb_id")}
                 choose_ids = {str(r["do_jxb_id"]) for r in (clz, detail) if r.get("do_jxb_id")}
-                if len(class_ids) > 1 or choose_ids != {choose_id}:
+                if len(class_ids) > 1:
+                    continue
+                if stable_id:
+                    # The school can issue a new operation ID on every read.
+                    # The stable class ID must agree on BOTH fresh responses.
+                    if not all(str(r.get("jxb_id") or "") == stable_id for r in (clz, detail)):
+                        continue
+                    if not str(clz.get("do_jxb_id") or "").strip() or len(choose_ids) != 1:
+                        raise ValueError("无法核实最新教学班操作标识，请重新筛选。")
+                elif choose_ids != {choose_id}:
                     continue
                 if not any(clz.get(key) and str(clz[key]) == str(detail.get(key) or "")
                            for key in ("jxb_id", "do_jxb_id")):
@@ -1104,8 +1120,22 @@ class JWXTWebService(GrabTaskMixin, ScheduleMixin, GradesMixin, TermMixin):
                 or any(str(e.get("kchId")) == code or str(e.get("doJxbId")) == choose_id
                        or e.get("name") == name for e in entries)):
             raise ValueError("已有同一课程或同名课程，请勿重复补选。")
-        section = self._fresh_smart_class(category_id, code, name, choose_id)
-        if (section["kchId"] != code or section["courseName"] != name or section["doJxbId"] != choose_id
+        stable_id = expected.get("jxbId", "")
+        if not isinstance(stable_id, str) or stable_id != stable_id.strip():
+            raise ValueError("教学班编号格式异常，请重新筛选。")
+        if stable_id:
+            catalog = self._smart_active.get(category_id)
+            preview = catalog.classes.get(code) if catalog and catalog.finished else None
+            matches = [r for r in preview[0]["classes"] if r["jxbId"] == stable_id] if preview else []
+            if (len(matches) != 1 or matches[0]["doJxbId"] != choose_id
+                    or matches[0]["classNo"] != expected["classNo"]
+                    or tuple(self._get_target(category_id)) != catalog.target):
+                raise ValueError("无法核实原筛选结果与教学班的对应关系，请重新筛选。")
+        section = self._fresh_smart_class(category_id, code, name, choose_id, stable_id)
+        if (section["kchId"] != code or section["courseName"] != name
+                or (stable_id and section["jxbId"] != stable_id)
+                or (not stable_id and section["doJxbId"] != choose_id)
+                or section["doJxbId"] in table.get("selectedDoJxbIds", [])
                 or core.parse_credit_number(section["creditText"]) != expected["creditValue"]
                 or any(section[k] != expected[k] for k in ("classNo", "teacherName", "sksj", "location"))):
             raise ValueError("教学班信息、时间或学分已变化，请重新筛选。")
@@ -1116,6 +1146,7 @@ class JWXTWebService(GrabTaskMixin, ScheduleMixin, GradesMixin, TermMixin):
                 or any(tuple(slot) in context["occupiedSlots"] for slot in section["slots"])):
             raise ValueError("该教学班已选或与已选课表冲突，请重新筛选。")
         self._check_smart_session(expected)
+        return section["doJxbId"]
 
     def choose_class(self, payload: dict):
         with self.lock:
@@ -1128,17 +1159,19 @@ class JWXTWebService(GrabTaskMixin, ScheduleMixin, GradesMixin, TermMixin):
             course_name = str(payload.get("courseName", ""))
             if "smartSelection" in payload:
                 try:
-                    self._guard_smart_choice(
+                    do_jxb_id = self._guard_smart_choice(
                         payload["smartSelection"], category_id, kch_id, course_name, do_jxb_id
                     )
                 except core.SessionExpiredError:
                     raise
+                except ValueError as exc:
+                    raise SmartPreflightError(str(exc)) from exc
                 except (core.JwxtError, OSError, AttributeError, IndexError, KeyError,
                         TypeError, OverflowError) as exc:
-                    raise ValueError("补选前无法核实课表或教学班，未提交。请重新筛选。") from exc
+                    raise SmartPreflightError("补选前无法核实课表或教学班，未提交。请重新筛选。") from exc
             target = self._get_target(category_id)
             rwlx = "1" if target[0] == "主修课程" else "2"
-            self._log_info(f"提交选课: {course_name or kch_id} / {do_jxb_id or '-'}")
+            self._log_info(f"提交选课: {course_name or kch_id}")
             res = self.mod.execute_choose(
                 do_jxb_id,
                 kch_id,
@@ -1158,7 +1191,23 @@ class JWXTWebService(GrabTaskMixin, ScheduleMixin, GradesMixin, TermMixin):
         with self.lock:
             self._require_auth()
             kch_id, do_jxb_id = self._operation_ids(payload)
-            self._log_info(f"提交退课: {kch_id or '-'} / {do_jxb_id or '-'}")
+            if "withdrawSelection" in payload:
+                expected = payload["withdrawSelection"]
+                self._check_smart_session(expected)
+                fields = ("jxbId", "classNo", "name")
+                if not all(isinstance(expected.get(k), str) and expected[k].strip() for k in fields):
+                    raise ValueError("退课信息不完整，请刷新本轮已选。")
+                # A table refresh can also rotate the withdrawal ID.
+                current = self.fetch_timetable(refresh=True)
+                matches = [row for row in current["entries"]
+                           if row["kchId"] == kch_id and row["jxbId"] == expected["jxbId"]]
+                if (len(matches) != 1 or not matches[0]["doJxbId"]
+                        or any(matches[0][k] != expected[k] for k in fields)
+                        or str(matches[0]["sfktk"]) != "1"):
+                    raise ValueError("教学班已变化或当前不可退，请核对本轮已选。")
+                self._check_smart_session(expected)
+                do_jxb_id = matches[0]["doJxbId"]
+            self._log_info(f"提交退课: {kch_id or '-'}")
             res = self.mod.execute_withdraw(do_jxb_id, kch_id, self._log_debug)
             return self._response_with_timetable(res, action="退课", subject=kch_id)
 

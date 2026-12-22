@@ -36,6 +36,9 @@ def check(apk):
             assert not name.endswith((".jks", ".keystore", ".p12", ".dpapi", ".har", ".pyd", ".pem.key", ".key"))
             assert ".jwxt_credentials" not in name
         assert "jwxt/web/handbook.py" in code.namelist(), "Handbook service missing"
+        assert "jwxt/web/smart_read.py" in code.namelist(), "Smart query service missing"
+        kernels = list((ROOT / "jwxt/web/static/assets").glob("planner-*.wasm"))
+        assert len(kernels) == 1, "Missing or ambiguous WebAssembly planner"
         for source in (ROOT / "jwxt/web/static/assets").iterdir():
             if source.is_file():
                 assert source.relative_to(ROOT).as_posix() in code.namelist(), "Missing asset: " + source.name
@@ -68,7 +71,12 @@ def check(apk):
                 connection.request(method, url, headers=headers if extra is None else extra)
                 response = connection.getresponse()
                 assert response.status == status, (url, response.status)
-                assert "script-src 'self'" in response.getheader("Content-Security-Policy")
+                policy = response.getheader("Content-Security-Policy")
+                assert "script-src 'self' 'wasm-unsafe-eval';" in policy
+                assert "'unsafe-eval'" not in policy
+                if status == 200 and url.endswith((".js", ".mjs", ".wasm")):
+                    mime = "application/wasm" if url.endswith(".wasm") else "application/javascript"
+                    assert response.headers.get_content_type() == mime, (url, mime)
                 return response.read()
 
         try:
@@ -83,7 +91,12 @@ def check(apk):
             page = get("/").decode()
             assets = re.findall(r'(?:src|href)="\.(\/assets\/[^"]+)"', page)
             assert assets and all(get(item) for item in assets)
-            print("APK static assets, TLS trust store, offline bootstrap and access controls verified.")
+            kernel = "/assets/" + kernels[0].name
+            get(kernel, {}, 403)
+            wasm = get(kernel)
+            assert wasm.startswith(b"\0asm\x01\0\0\0")
+            assert wasm == (ROOT / "frontend/src/features/smart/planner.wasm").read_bytes()
+            print("APK static assets, WebAssembly, TLS trust store, offline bootstrap and access controls verified.")
         finally:
             android_server._server.shutdown()
             android_server._server.server_close()

@@ -1,6 +1,11 @@
 import { maxJieci, maxWeek } from "../../shared/constants.js";
+import { rustSearch } from "./plannerKernel.js";
 
 const trim = value => String(value ?? "").trim();
+// Operations rotate across reads. Manual exclusions follow the same course
+// and teaching section, never another class in the same course.
+export const exclusionKey = s => trim(s?.jxbId)
+  ? JSON.stringify([trim(s.kchId), trim(s.jxbId)]) : trim(s?.doJxbId);
 const normalized = value => trim(value).normalize("NFKC").replace(/\s+/gu, "").toLowerCase();
 const numeric = value => typeof value === "number" || (typeof value === "string" && /^\d+(?:\.\d+)?$/.test(value.trim()))
   ? Number(value) : NaN;
@@ -131,6 +136,28 @@ function optimize(items, maxCount, budget) {
     picked.length = 0;
   }
 
+  // The kernel explores the same bounded search tree using dense keys. Recheck
+  // any strictly better result with the original JS constraints before using it.
+  const native = rustSearch(bundles, maxCount, budget, high);
+  if (native) {
+    let score = [0, 0, 0, 0, 0], remaining = budget;
+    for (const index of native.indices) {
+      const item = constrained[index];
+      if (!item || item.cost > remaining || intersects(item.keys, used)) break;
+      const group = nextGroup(item, groups);
+      if (group === false) break;
+      score = add(item, score, group);
+      remaining -= item.cost;
+    }
+    if (!native.indices.length || (picked.length === native.indices.length && better(score, high))) {
+      consider(score);
+      return { best: best.sort(priorityOrder), approximate: native.approximate, solver: "rust" };
+    }
+    used.clear();
+    groups.clear();
+    picked.length = 0;
+  }
+
   // Each course contributes at most one section. Bound both recursive depth
   // and work per call so a large catalog cannot freeze the UI.
   let work = 80000;
@@ -158,10 +185,10 @@ function optimize(items, maxCount, budget) {
   }
   if (bundles.length > 200) approximate = true;
   else search(0, budget, [0, 0, 0, 0, 0]);
-  return { best: best.sort(priorityOrder), approximate };
+  return { best: best.sort(priorityOrder), approximate, solver: "js" };
 }
 
-export function planSections(sections, timetable, options = {}) {
+function evaluate(sections, timetable, options) {
   const input = Array.isArray(sections) ? sections : [];
   const reasons = new Map(), eligible = [];
   const table = occupied(timetable);
@@ -184,7 +211,7 @@ export function planSections(sections, timetable, options = {}) {
     if (invalid) return skip(invalid);
     const course = trim(section?.kchId), submit = trim(section?.doJxbId);
     if (!course || !submit || !normalized(section?.courseName)) return skip("课程或教学班信息不完整");
-    if (excluded.has(submit)) return skip("已手动排除");
+    if (excluded.has(submit) || excluded.has(exclusionKey(section))) return skip("已手动排除");
     const ids = identities(section);
     if (intersects(ids, table.ids)) return skip("同课或同名课程已选或待筛选");
     const cost = units(section.creditValue ?? section.creditText);
@@ -207,7 +234,18 @@ export function planSections(sections, timetable, options = {}) {
       group, limit, priority, preferred, seats: capacity - selected });
   });
 
-  const { best, approximate } = optimize(eligible, maxCount, budget);
+  return { input, reasons, eligible, table, maxCount, budget, schoolBudget };
+}
+
+// Availability checks are independent of the combination search. A valid
+// alternative can be shown without claiming it fits together with other rows.
+export function individualChoices(sections, timetable, options = {}) {
+  return evaluate(sections, timetable, options).eligible.map(item => item.section);
+}
+
+export function planSections(sections, timetable, options = {}) {
+  const { input, reasons, eligible, table, maxCount, budget, schoolBudget } = evaluate(sections, timetable, options);
+  const { best, approximate, solver } = optimize(eligible, maxCount, budget);
   const chosenIndices = new Set(best.map(item => item.index));
   const used = new Set(), groups = new Map();
   let spent = 0;
@@ -227,6 +265,7 @@ export function planSections(sections, timetable, options = {}) {
     reasons.set(item.index, reason);
   }
   const skipped = input.flatMap((section, index) => reasons.has(index) ? [{ section, reason: reasons.get(index) }] : []);
-  return { chosen: best.map(item => item.section), skipped, approximate, unknownTimeCount: table.unknownTimeCount };
+  return { chosen: best.map(item => item.section), available: eligible.map(item => item.section),
+    skipped, approximate, solver, unknownTimeCount: table.unknownTimeCount };
 }
 

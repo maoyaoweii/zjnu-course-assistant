@@ -17,7 +17,8 @@ from pathlib import Path
 DESKTOP = Path(__file__).resolve().parent
 ROOT = DESKTOP.parent
 NAME = "浙师大综合教务助手.exe"
-RELEASE = "浙师大综合教务助手-2.3.exe"
+VERSION = "2.5.1"
+RELEASE = f"浙师大综合教务助手-{VERSION}.exe"
 SDK_VERSION = "1.0.3351.48"
 SDK_SHA256 = "ad98e9d951361e62b6edc137273ec1787242c5c28539c1a101f98a1e07d060f9"
 WEBVIEW = ("Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll")
@@ -116,6 +117,10 @@ def assets(archive, modules):
     for link in links:
         if not (static / link).is_file():
             raise FileNotFoundError(link)
+    planner = ROOT / "frontend/src/features/smart/planner.wasm"
+    kernels = list((static / "assets").glob("planner-*.wasm"))
+    if len(kernels) != 1 or kernels[0].read_bytes() != planner.read_bytes():
+        raise ValueError("Missing or stale planner.wasm. Rebuild the UI with bun run build.")
     for file in sorted((static / "assets").iterdir()):
         if not re.fullmatch(r"[\w.-]+-[\w-]{8,}\.(?:m?js|css|ttf|woff2?|svg|png|webp|wasm|bcmap|pfb|otf)", file.name):
             raise ValueError(f"Unexpected generated asset: {file.name}")
@@ -140,7 +145,8 @@ def bundle(work, runtime, modules):
         assets(archive, modules)
         archive.write(DESKTOP / "service.py", "service.py")
         for name in ["__init__", "core", "web/__init__", "web/grab", "web/grades",
-                     "web/schedule", "web/server", "web/service", "web/term", "web/handbook"]:
+                     "web/schedule", "web/server", "web/service", "web/term", "web/handbook",
+                     "web/smart_read"]:
             path = "jwxt/" + name + ".py"
             archive.write(ROOT / path, path)
 
@@ -168,6 +174,17 @@ def audit(archive):
                 audit(nested)
 
 
+def verify_version():
+    product = (DESKTOP / "Product.cs").read_text(encoding="utf-8-sig")
+    manifest = (DESKTOP / "App.manifest").read_text(encoding="utf-8-sig")
+    for key in ("AssemblyVersion", "AssemblyFileVersion"):
+        if f'{key}("{VERSION}.0")' not in product:
+            raise ValueError(f"{key} does not match the desktop release")
+    if (f'AssemblyInformationalVersion("{VERSION}")' not in product or
+            f'version="{VERSION}.0"' not in manifest):
+        raise ValueError("Desktop product or manifest version mismatch")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--work", type=Path, default=ROOT.parent / "work/desktop")
@@ -175,6 +192,7 @@ def main():
     parser.add_argument("--runtime", type=Path, default=ROOT / ".runtime")
     parser.add_argument("--node-modules", type=Path, default=ROOT / "node_modules")
     args = parser.parse_args()
+    verify_version()
     work = args.work.resolve()
     work.mkdir(exist_ok=True, parents=True)
     output = args.output.resolve() / RELEASE

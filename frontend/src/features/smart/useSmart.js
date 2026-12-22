@@ -1,5 +1,8 @@
+import { exclusionKey } from "./planner.js";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { apiGet, apiPost } from "../../api/client.js";
+import { cancelled, chooseOnce, clockEnd, failure, readLimit, requestSmart, scanId } from "./transport.js";
+import { stoppedPreview } from "./completion.js";
+import { waitForPlanner } from "./plannerKernel.js";
 import { useAppContext } from "../../app/app-context.jsx";
 import { buildNeeds } from "./needs.js";
 import { state } from "../../app/state.js";
@@ -7,8 +10,7 @@ import { assemble, constraints, defaults, discover, readProfile, signature, subm
 
 export const timeLabel = ms => new Date(ms).toLocaleTimeString("zh-CN", {hour12:false});
 const initialFilters = { ...defaults, mode: "plan" };
-const cancelled = Symbol("stop");
-const clockEnd = Symbol("end");
+
 const delay = (job, ms) => new Promise(resolve => {
   const timer = setTimeout(resolve, ms);
   job.wake = () => { clearTimeout(timer); resolve(); };
@@ -24,6 +26,8 @@ export function useSmart() {
   const [phase, setPhase] = useState("");
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
+  const [progress, setProgress] = useState(null);
+  const [diagnostic, setDiagnostic] = useState(null);
   const jobRef = useRef(null);
   const plan = useMemo(() => scan ? assemble(scan, form, removed) : null, [scan, form, removed]);
   const busy = !!phase;
@@ -32,6 +36,7 @@ export function useSmart() {
     setForm(prev => patch === defaults ? initialFilters : ({...prev, ...patch}));
     setNote("");
     setError("");
+    setDiagnostic(null);
     if (Object.keys(patch).some(key => !["duration","maxCourses","maxCredits","blockedDays","blockedPeriods","preferredTeacher"].includes(key))) {
       setScan(null);
       if (patch === defaults || "mode" in patch || "kinds" in patch || "groupId" in patch || "audience" in patch) setRemoved([]);
@@ -41,13 +46,15 @@ export function useSmart() {
     const job = jobRef.current;
     if (!job) return;
     job.stop = true;
+    job.abortRead?.();
     job.wake?.();
-    setNote("正在停止，等待已发出的请求返回…");
+    setNote(job.writing ? "已停止后续提交，正在核实已发出的申请…" : "正在停止…");
   }
   useEffect(() => () => {
     const job = jobRef.current;
     if (job) {
       job.stop = true;
+      job.abortRead?.();
       job.wake?.();
       jobRef.current = null;
     }
@@ -61,31 +68,56 @@ export function useSmart() {
     return () => { document.title = oldTitle; window.removeEventListener("beforeunload", confirm); };
   }, [phase]);
 
-  async function run(kind) {
+  async function run(kind, forceLive = false, onlyId) {
     if (jobRef.current) return;
     const preview = kind === "scan", watch = kind === "watch";
+    setDiagnostic(null);
+    setProgress(null);
+    setNote("");
     const account = state.bootstrap;
     if (!account?.authenticated || !account.smartSession) return setError("请从新版助手重新登录，当前服务尚未支持智能补选。");
     if (state.schedule.executing || state.timetableSubmitting || state.timetableLoading || state.grabSubmitting ||
         Object.values(state.grabTasks || {}).some(t => ["waiting","running"].includes(t.status)))
       return setError("请先完成其他课表操作或停止正在执行的选课任务。");
     if (state.timetableNeedsRefresh) return setError("有未核对的结果，请先刷新本轮已选并核实课表。");
-    try { validateFilters(form); } catch (e) { return setError(e.message); }
-    if (!preview && (!plan || plan.done || signature(state.timetable) !== signature(scan.table)))
+    const filters = preview && onlyId != null ? {...form, category:String(onlyId)} : form;
+    try { validateFilters(filters); } catch (e) { return setError(e.message); }
+    if (!preview && (!plan || plan.done || scan.partial || signature(state.timetable) !== signature(scan.table)))
       return setError("课表或条件已变化，请重新筛选。");
-    const job = { stop:false, until: watch ? Date.now() + Number(form.duration) * 60000 : Infinity };
+    const job = { stop:false, session:account.smartSession, id:scanId(), started:Date.now(),
+      mode:preview ? (forceLive ? "fresh" : "preview") : "live", until: watch ? Date.now() + Number(form.duration) * 60000 : Infinity };
     jobRef.current = job;
     const current = () => jobRef.current === job && account === state.bootstrap && account.authenticated;
     const ensure = () => {
       if (!current() || job.stop || state.auth.loginVisible || state.auth.busy) throw cancelled;
       if (Date.now() >= job.until) throw clockEnd;
     };
+    const note = text => {
+      if (!current() || job.stop) return;
+      job.where = text;
+      setNote(text);
+    };
+    const read = async (path, data) => {
+      ensure();
+      const step = { name:job.where, since:Date.now(), limit:readLimit(path) };
+      job.step = step;
+      if (preview) setProgress(old => ({...old, started:job.started, step}));
+      const result = await requestSmart(job, path, data);
+      ensure();
+      return result;
+    };
     const io = {
-      ensure,
-      note: text => { if (current() && !job.stop) setNote(text); },
-      get: async path => { ensure(); const data = await apiGet(path); ensure(); return data; },
-      post: async (path, data) => { ensure(); const result = await apiPost(path, data); ensure(); return result; },
-      choose: payload => { ensure(); return apiPost("/api/choose", payload); },
+      excluded:removed, trackPreview: data => { job.preview = data; },
+      ensure, note, get:read, post:read, allowPartial:preview, cachedPreview:job.mode === "preview",
+      groups: groups => { if (current() && !job.stop) setGroups(groups); },
+      progress: data => {
+        if (preview && current() && !job.stop) setProgress(old => ({...old, ...data, started:job.started}));
+      },
+      choose: async payload => {
+        ensure();
+        job.writing = true;
+        try { return await chooseOnce(payload); } finally { job.writing = false; }
+      },
       table(table) {
         if (!current()) return;
         state.timetable = table;
@@ -103,6 +135,7 @@ export function useSmart() {
     setError("");
     if (preview) {
       setScan(null);
+      if (filters !== form) setForm(filters);
       state.timetableLoading = true;
     } else {
       state.smartRunning = true;
@@ -112,15 +145,19 @@ export function useSmart() {
     try {
       if (preview) {
         const profile = await readProfile(io);
-        const data = await discover(io, form, categories, profile);
+        const data = await discover(io, filters, categories, profile);
         ensure();
-        setScan({...data, profile, when: Date.now()});
+        note("计算无冲突组合");
+        await waitForPlanner();
+        ensure();
+        const when = Date.now();
+        setScan({...data, profile, when, elapsed:when-job.started});
         setGroups(data.needs.groups);
         setNote("");
         return;
       }
       const previous = [];
-      const locked = new Set(scan.sections.filter(c => removed.includes(c.doJxbId)).map(c => c.kchId + "|" + c.classNo));
+      const locked = new Set(scan.sections.filter(c => removed.includes(exclusionKey(c))).map(c => c.kchId + "|" + c.classNo));
       let table = scan.table;
       let batch = plan;
       for (;;) {
@@ -143,26 +180,43 @@ export function useSmart() {
         await delay(job, Math.max(0, next - Date.now()));
         ensure();
         // Reuse the complete profile, while fetching live enrollment and seats for each new round.
+        job.id = scanId();
         const data = await discover(io, form, categories, scan.profile, previous);
         ensure();
         if (signature(table) !== signature(data.table)) throw Error("本轮已选发生变化，自动补选已停止，请重新核对。");
         table = data.table;
         setGroups(data.needs.groups);
-        const exclude = data.sections.filter(c => locked.has(c.kchId + "|" + c.classNo) || removed.includes(c.doJxbId));
+        const exclude = data.sections.filter(c => locked.has(c.kchId + "|" + c.classNo) || removed.includes(exclusionKey(c)));
         batch = assemble(data, form, exclude.map(c => c.doJxbId), previous);
         if (constraints(form, data.needs, [], previous).done) { setNote(complete + " 已达到设置的目标。"); break; }
       }
     } catch (e) {
       if (!current()) return;
-      if (e === cancelled || e === clockEnd) setNote(e === clockEnd ? "自动补选已到期，结果见下方记录。" : "已停止。已经提交的课程不会自动退选。");
+      // Do not issue another request on throttling. Only retain the
+      // current account's verified preview; authentication failures discard it.
+      const interrupted = (e === cancelled && job.stop) || e?.status === 429;
+      if (preview && interrupted && !state.auth.loginVisible && !state.auth.busy) {
+        const data = stoppedPreview(job.preview, e === cancelled ? null : failure(e,job.where));
+        if (data) {
+          const when = Date.now();
+          setScan({...data, when, elapsed:when-job.started});
+          setNote("");
+          return;
+        }
+      }
+      if (e === cancelled || e === clockEnd) setNote(e === clockEnd ? "自动补选已到期，结果见下方记录。" :
+        preview ? "已停止筛选，未提交任何课程。" : "已停止。已经提交的课程不会自动退选。");
       else {
-        setError(e?.message || "读取失败，请核对教务系统。");
+        const problem = failure(e, job.where);
+        setDiagnostic({...problem, preview, elapsed:Date.now()-job.started});
+        setError(problem.message);
         setNote("");
         if (e?.status === 401 || e?.code === "session_expired") app.showError(e);
       }
     } finally {
       if (current()) {
         setPhase("");
+        setProgress(null);
         if (preview) state.timetableLoading = false;
         else { state.timetableSubmitting = false; state.smartRunning = false; }
       }
@@ -172,6 +226,6 @@ export function useSmart() {
   function discard(id) {
     if (!jobRef.current) setRemoved(v => v.includes(id) ? v.filter(s=>s!==id) : [...v,id]);
   }
-  return { form, change, phase, busy, scan, plan, run, stop, removed, discard, history, groups, error, note };
+  return { form, change, phase, busy, scan, plan, run, stop, removed, discard, history, groups, error, note, diagnostic, progress };
 }
 

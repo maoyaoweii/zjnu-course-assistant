@@ -1,6 +1,8 @@
 import json
 import os
 import queue
+import select
+import socket
 import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -9,7 +11,8 @@ from urllib.parse import parse_qs, urlparse
 
 from jwxt import core
 from jwxt.web.handbook import HandbookError, HandbookStore
-from jwxt.web.service import JWXTWebService
+from jwxt.web.service import JWXTWebService, SmartPreflightError
+from jwxt.web.smart_read import SmartReadError
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -74,11 +77,36 @@ class RequestHandler(BaseHTTPRequestHandler):
 
     def _write_json(self, data, status=HTTPStatus.OK):
         body = json.dumps(data, ensure_ascii=False).encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            # A cancelled read no longer has a client to receive an error response.
+            self.close_connection = True
+
+    def _disconnected(self):
+        # Only called after the request body has been consumed. Do not read
+        # another request, or continue a multi-step lookup after cancellation.
+        try:
+            ready = select.select([self.connection], [], [], 0)[0]
+            return bool(ready) and not self.connection.recv(1, socket.MSG_PEEK)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            return True
+        except (AttributeError, OSError, TypeError, ValueError):
+            return False
+
+    def _read_result(self, path, reader, **params):
+        if "X-Smart-Mode" in self.headers or "X-Smart-Session" in self.headers:
+            result = SERVICE.smart_read(
+                path, self.headers.get("X-Smart-Mode", ""), self.headers.get("X-Smart-Session", ""),
+                self.headers.get("X-Smart-Scan", ""), self._disconnected, **params,
+            )
+        else:
+            result = reader(**params)
+        self._write_json(result)
 
     def _handle_api_get(self, parsed):
         try:
@@ -107,14 +135,19 @@ class RequestHandler(BaseHTTPRequestHandler):
                 self._write_json(SERVICE.bootstrap())
                 return
             if parsed.path == "/api/grades":
-                self._write_json(SERVICE.fetch_grades(refresh=query.get("refresh", ["0"])[0] == "1"))
+                self._read_result(parsed.path, SERVICE.fetch_grades, refresh=query.get("refresh", ["0"])[0] == "1")
                 return
-            if parsed.path in {"/api/term-timetable", "/api/exams"}:
-                fetch = SERVICE.fetch_exams if parsed.path == "/api/exams" else SERVICE.fetch_term_timetable
-                self._write_json(fetch(
-                    query.get("year", [""])[0], query.get("term", [""])[0],
+            if parsed.path == "/api/term-timetable":
+                self._read_result(
+                    parsed.path, SERVICE.fetch_term_timetable,
+                    year=query.get("year", [""])[0], term=query.get("term", [""])[0],
                     refresh=query.get("refresh", ["0"])[0] == "1",
-                ))
+                )
+                return
+            if parsed.path == "/api/exams":
+                self._write_json(SERVICE.fetch_exams(
+                    query.get("year", [""])[0], query.get("term", [""])[0],
+                    refresh=query.get("refresh", ["0"])[0] == "1"))
                 return
             if parsed.path == "/api/categories":
                 refresh = query.get("refresh", ["0"])[0] == "1"
@@ -129,9 +162,8 @@ class RequestHandler(BaseHTTPRequestHandler):
                 category_id = int(query.get("category_id", ["0"])[0])
                 kch_id = str(query.get("kch_id", [""])[0])
                 refresh = query.get("refresh", ["0"])[0] == "1"
-                self._write_json(
-                    SERVICE.fetch_classes(category_id, kch_id, refresh=refresh)
-                )
+                self._read_result(parsed.path, SERVICE.fetch_classes, category_id=category_id,
+                                  kch_id=kch_id, refresh=refresh)
                 return
             if parsed.path == "/api/course-detail":
                 kch_id = str(query.get("kch_id", [""])[0])
@@ -155,7 +187,7 @@ class RequestHandler(BaseHTTPRequestHandler):
                 return
             if parsed.path == "/api/timetable":
                 refresh = query.get("refresh", ["0"])[0] == "1"
-                self._write_json(SERVICE.fetch_timetable(refresh=refresh))
+                self._read_result(parsed.path, SERVICE.fetch_timetable, refresh=refresh)
                 return
             if parsed.path == "/api/academic-gpa-detail":
                 self._write_json(SERVICE.fetch_academic_gpa_detail())
@@ -167,9 +199,8 @@ class RequestHandler(BaseHTTPRequestHandler):
             if parsed.path == "/api/academic-status":
                 refresh = query.get("refresh", ["0"])[0] == "1"
                 tree_only = query.get("tree_only", ["1"])[0] != "0"
-                self._write_json(
-                    SERVICE.fetch_academic_status(refresh=refresh, tree_only=tree_only)
-                )
+                self._read_result(parsed.path, SERVICE.fetch_academic_status,
+                                  refresh=refresh, tree_only=tree_only)
                 return
             if parsed.path == "/api/academic-node-courses":
                 node_id = str(query.get("node_id", [""])[0])
@@ -228,7 +259,8 @@ class RequestHandler(BaseHTTPRequestHandler):
                 category_id = int(payload.get("categoryId", 0))
                 page = int(payload.get("page", 1))
                 filters = payload.get("filters") or {}
-                self._write_json(SERVICE.search_courses(category_id, page, filters))
+                self._read_result(parsed.path, SERVICE.search_courses,
+                                  category_id=category_id, page=page, filters=filters)
                 return
             if parsed.path == "/api/choose":
                 self._write_json(SERVICE.choose_class(payload))
@@ -283,6 +315,12 @@ class RequestHandler(BaseHTTPRequestHandler):
             self._write_api_error(exc)
 
     def _write_api_error(self, exc):
+        if isinstance(exc, SmartPreflightError):
+            self._write_json({"error": str(exc), "code": "smart_preflight"}, status=HTTPStatus.BAD_REQUEST)
+            return
+        if isinstance(exc, SmartReadError):
+            self._write_json({"error": str(exc), "code": exc.code}, status=exc.status)
+            return
         if isinstance(exc, core.SessionExpiredError):
             self._write_json(
                 {"error": str(exc), "code": "session_expired"},

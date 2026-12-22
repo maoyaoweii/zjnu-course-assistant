@@ -223,3 +223,12 @@ test("unexpected changes to other selections or total credits pause all subseque
     assert.ok(io.uncertainCount > 0);
   }
 });
+
+test("the server can reject a specific class before writing without marking the result uncertain",async()=>{
+  const io=writer([Object.assign(Error("教学班已满"),{code:"smart_preflight",status:400})]);
+  await assert.rejects(submitPlan(io,[a,b],table(),"fixture-session"),/未提交.*教学班已满/);
+  assert.equal(io.writes.length,1);
+  assert.equal(io.writes[0].smartSelection.jxbId,a.jxbId);
+  assert.equal(io.uncertainCount,0);
+  assert.deepEqual(io.events,[[a.kchId,"failed"]]);
+});

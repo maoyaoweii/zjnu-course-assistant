@@ -4,6 +4,7 @@ import json
 import math
 import re
 import time
+from contextvars import ContextVar
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -65,6 +66,9 @@ request_logger = None
 request_seq = 0
 
 COURSE_PAGE_SIZE = 50
+# Optional, scoped to a single read-only request. Never change the shared
+# REQ_TIMEOUT or the requests.Session for preview traffic.
+smart_read_timeout = ContextVar("smart_read_timeout", default=None)
 MAX_WEEK = 19
 MAX_JIECI = 13
 num_map = {"一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "日": 7}
@@ -307,6 +311,9 @@ def _log_request_event(entry: dict):
 
 
 def _request(method: str, url: str, **kwargs):
+    deadline = smart_read_timeout.get()
+    if deadline is not None:
+        kwargs["timeout"] = deadline(kwargs.get("timeout"))
     started = time.perf_counter()
     request_id = _next_request_id()
     path = _format_request_path(url)
@@ -387,6 +394,8 @@ def _request(method: str, url: str, **kwargs):
             },
         }
     )
+    if deadline is not None:
+        deadline(None, response.status_code)
     return response
 
 
@@ -400,6 +409,10 @@ def http_post(url: str, **kwargs):
 
 class JwxtError(RuntimeError):
     """教务接口返回了非预期数据（非 JSON、结构不符等）。"""
+
+
+class JwxtFormatError(JwxtError):
+    """A successful HTTP response does not conform to the expected schema."""
 
 
 class SessionExpiredError(JwxtError):
@@ -470,7 +483,7 @@ def response_json(response, context: str = "请求"):
         return response.json()
     except ValueError as exc:
         content_type = (response.headers or {}).get("Content-Type", "")
-        raise JwxtError(
+        raise JwxtFormatError(
             f"{context}返回非 JSON 数据（HTTP {response.status_code}"
             f"{', ' + content_type if content_type else ''}）。请稍后刷新。"
         ) from exc
@@ -816,14 +829,15 @@ def fetch_big_list(log_func, debug_func):
         return []
 
 
-def fetch_small_list(target, log_func, debug_func, page=1, remote_filters=None):
+def fetch_small_list(target, log_func, debug_func, page=1, remote_filters=None, *,
+                     page_size=COURSE_PAGE_SIZE, offset=None):
     rwlx = "1" if target[0] == "主修课程" else "2"
     zyh_id = target[4]
     kklxdm = target[1]
     grade = target[3]
     xkkz_id = target[2]
-    start = (page - 1) * COURSE_PAGE_SIZE + 1
-    end = page * COURSE_PAGE_SIZE
+    start = ((page - 1) * page_size if offset is None else offset) + 1
+    end = start + page_size - 1
     data = {
         "xklc": xklc,
         "rwlx": rwlx,
@@ -890,15 +904,31 @@ def fetch_small_list(target, log_func, debug_func, page=1, remote_filters=None):
         raise
     except Exception as exc:
         raise JwxtError(f"获取课程列表失败（{target[0]} 第{page}页）: {exc}") from exc
+    if not isinstance(req, dict) or not isinstance(req.get("tmpList"), list):
+        raise JwxtFormatError(
+            f"{target[0]}第 {page} 页未返回课程列表，请检查选课开放时间或稍后重新筛选。"
+        )
+    smart = smart_read_timeout.get() is not None
+    if smart and (
+        req.get("success") is False or req.get("error") or
+        (not req["tmpList"] and str(req.get("flag", "")).lower() in ("0", "false", "error", "fail"))
+    ):
+        raise JwxtError(f"{target[0]}第 {page} 页查询被拒绝，请检查教务系统提示和选课开放时间。")
     ret_data = {}
-    for clz in req.get("tmpList", []):
-        ret_data.setdefault(clz["kch_id"], []).append(clz)
-    item_count = len(req.get("tmpList", []))
+    for clz in req["tmpList"]:
+        if (not isinstance(clz, dict) or type(clz.get("kch_id")) not in (str, int)
+                or not str(clz["kch_id"]).strip()):
+            raise JwxtFormatError(f"{target[0]}第 {page} 页含无效课号，请稍后重新筛选。")
+        # Smart previews use string keys. Group before counting distinct courses
+        # so a numeric code and its string form cannot overwrite each other.
+        code = str(clz["kch_id"]).strip() if smart else clz["kch_id"]
+        ret_data.setdefault(code, []).append(clz)
+    item_count = len(req["tmpList"])
     return {
         "courses": ret_data,
         "page": page,
         "count": item_count,
-        "has_more": item_count >= COURSE_PAGE_SIZE,
+        "has_more": item_count >= page_size,
         "next_page": page + 1,
     }
 
@@ -964,13 +994,17 @@ def fetch_class_detail_and_plan(
             f"教学班列表(KCH={kch_id})",
         )
     except requests.Timeout:
-        debug_func(f"!!! TIMEOUT (KCH={kch_id}) - 可能被Ban或网络卡顿 !!!")
+        if smart_read_timeout.get() is not None:
+            raise
+        debug_func(f"教学班查询超时（课号 {kch_id}）")
         return None
     except SessionExpiredError:
         raise
     except JwxtError:
         raise
     except Exception as exc:
+        if smart_read_timeout.get() is not None:
+            raise
         debug_func(f"查询详情异常: {exc}")
         return None
 

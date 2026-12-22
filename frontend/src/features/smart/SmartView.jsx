@@ -1,8 +1,12 @@
+import { exclusionKey } from "./planner.js";
+import { Feedback, ScanProgress, ScanReport } from "./ScanStatus.jsx";
+import { PartialResults } from "./PartialResults.jsx";
+import { explainEmpty } from "./diagnostics.js";
 import { NeedFilters, NeedReport } from "./RequirementPanel.jsx";
 import { kindSummary } from "./requirements.js";
 import { useEffect, useRef, useState } from "react";
 import { useSnapshot } from "valtio";
-import { ArrowUpRight, Check, CheckCheck, CircleAlert, Clock3, ListChecks, RefreshCw, Search, SlidersHorizontal, Sparkles, Square, Timer, X } from "lucide-react";
+import { ArrowUpRight, CheckCheck, Clock3, ListChecks, RefreshCw, Search, SlidersHorizontal, Sparkles, Timer, X } from "lucide-react";
 import { useAppContext } from "../../app/app-context.jsx";
 import { state } from "../../app/state.js";
 import { Button } from "../../components/ui/button";
@@ -68,16 +72,16 @@ function SmartFilters({ sm, categories }) {
   </div>;
 }
 
-function Row({item:c, reason, action}) {
+function Row({item:c, reason, action, badge}) {
   const available = Number(c.capacity)-Number(c.selectedCount);
   return <div className="sm-row">
     <div className="sm-info">
-      <div className="sm-tags"><strong>{c.courseName}</strong>{c.classNo && <small>{c.classNo} 班</small>}
+      <div className="sm-tags">{badge && <span className={badge === "暂拟" ? "sm-good" : ""}>{badge}</span>}<strong>{c.courseName}</strong>{c.classNo && <small>{c.classNo} 班</small>}
         {Number.isFinite(c.creditValue) && <span>{c.creditValue} 学分</span>}
         {!reason && Number.isFinite(available) && <span className="sm-good">余 {available} 位</span>}
       </div>
       <p>{[c.teacherName, c.sksj, c.location].filter(Boolean).join("　")}</p>
-      {c.groupName && !reason && <p>{c.groupName}</p>}
+      {!reason && (badge || c.groupName) && <p>{[badge && c.categoryName, badge && c.kchId, c.groupName].filter(Boolean).join(" · ")}</p>}
       {c.audience && <p>体育班面向对象　{c.audience === "不限" ? "男女均可" : c.audience + "生"}</p>}
       {c.remark && !reason && <p>开课备注　{c.remark}</p>}
       {reason && <p className="sm-reason">{reason}</p>}
@@ -85,8 +89,25 @@ function Row({item:c, reason, action}) {
   </div>;
 }
 
+function Exclusions({items, sm}) {
+  const [limit, setLimit] = useState(25);
+  const [open,setOpen] = useState(sm.removed.length > 0);
+  const removed = new Set(sm.removed);
+  const ordered = open && removed.size
+    ? [...items.filter(r => removed.has(exclusionKey(r.section))), ...items.filter(r => !removed.has(exclusionKey(r.section)))]
+    : items;
+  return <details className="sm-skipped" open={open} onToggle={e => setOpen(e.currentTarget.open)}>
+    <summary>未入选明细 · {items.length} 条</summary>
+    {open && ordered.slice(0,limit).map(({section:c, reason},i)=><Row key={i} item={c} reason={reason}
+      action={c.doJxbId && removed.has(exclusionKey(c)) ? <button className="sm-link" onClick={()=>sm.discard(exclusionKey(c))}>恢复</button> : null}/>)}
+    {open && limit < items.length && <button className="sm-outline" onClick={() => setLimit(limit+25)}>再看 25 条（剩余 {items.length-limit}）</button>}
+  </details>;
+}
+
 function Results({ sm, stale, ask }) {
   const { scan, plan, form: f, removed, busy } = sm;
+  if (sm.phase === "scan") return <ScanProgress progress={sm.progress}/>;
+  if (!scan && sm.error) return <p>这次操作未完成，具体原因见上方。{sm.diagnostic?.preview && "本次筛选没有提交选课。"}</p>;
   if (!scan || !plan) return <div className="sm-empty">
     <span><ListChecks/></span><h3>{busy ? "正在处理" : sm.history.length ? "本次记录已保留" : "先筛选，再确认"}</h3>
     <p>助手会核对修读记录、课表、剩余学分和教学班余量。<br/>筛选不会提交，手动排除一个班后会自动重排。</p>
@@ -95,21 +116,28 @@ function Results({ sm, stale, ask }) {
   const relevant = scan.needs.groups.filter(g => artMode(f.mode) && g.art);
   const out = scan.table.currentCredit >= scan.table.maxCredit;
   return <>
+    {!!f.category && !artMode(f.mode) && <div className="sm-line sm-scope">
+      <span>当前仅查 {scan.stats.sources[0]?.name || "指定大类"}</span>
+      <button className="sm-link" onClick={()=>sm.run("scan",false,"")}>取消大类限制并重查</button>
+    </div>}
+    {scan.partial ? <PartialResults key={scan.when} sm={sm} stale={stale} Row={Row}/> : <>
     <div className="sm-stats">
       <div><small>匹配课程</small><strong>{scan.matched} <i>门</i></strong></div>
       <div><small>本次拟选</small><strong>{plan.chosen.length} <i>门</i></strong></div>
       <div><small>拟新增</small><strong>{plan.credits} <i>学分</i></strong></div>
       <div><small>选后学分</small><strong>{Number((scan.table.currentCredit + plan.credits).toFixed(5))}<i> / {scan.table.maxCredit}</i></strong></div>
     </div>
+    {!plan.chosen.length && <div className="sm-none">{explainEmpty(scan,plan,removed)}</div>}
+    </>}
+    <ScanReport scan={scan} plan={plan} refresh={() => sm.run("scan", true)}/>
     {f.mode === "plan" && <NeedReport form={f} scan={scan} plan={plan} />}
     {!!relevant.length && <div className="sm-tags sm-gaps">{relevant.map(g=><span key={g.id}>{g.name}　待补 {g.remaining} 分</span>)}</div>}
-    {plan.unknownTimeCount > 0 && <p className="sm-warn">已有 {plan.unknownTimeCount} 门时间不全，只能检查已公布的时段。请留意实践课等后续安排。</p>}
+    {(!scan.partial || !plan.available.length) && plan.unknownTimeCount > 0 && <p className="sm-warn">已有 {plan.unknownTimeCount} 门时间不全，只能检查已公布的时段。请留意实践课等后续安排。</p>}
     {plan.approximate && <p className="sm-warn">本次搜索规模较大，已给出可行组合，可能还有门数更多的组合。</p>}
     {scan.fallback && <p className="sm-warn">独立成绩单暂不可用，本次依据培养方案查重，请核对其他已修课。</p>}
-    {stale && <p className="sm-warn">已选课表发生变化，请重新筛选。</p>}
-    {plan.chosen.map(c=><Row key={c.doJxbId} item={c} action={<button className="sm-link" aria-label={"排除"+c.courseName+c.classNo} onClick={()=>sm.discard(c.doJxbId)}><X/>排除</button>}/>)}
-    {!plan.chosen.length && <div className="sm-none">{out ? "已达到本轮学分上限。" : plan.done ? "当前没有可自动补选的分项，请核对上方结果。" : removed.length ? "排除后暂无可提交的组合。" : "本次未找到有余量且满足条件的教学班。"}</div>}
-    {!plan.done && !out && <div className="sm-actions">
+    {!scan.partial && stale && <p className="sm-warn">已选课表发生变化，请重新筛选。</p>}
+    {!scan.partial && plan.chosen.map(c=><Row key={c.doJxbId} item={c} action={<button className="sm-link" aria-label={"排除"+c.courseName+c.classNo} onClick={()=>sm.discard(exclusionKey(c))}><X/>排除</button>}/>)}
+    {!scan.partial && !plan.done && !out && <div className="sm-actions">
       <button className="sm-main" disabled={stale || !plan.chosen.length} onClick={()=>ask("batch")}><CheckCheck/>一键补选 {plan.chosen.length} 门</button>
       <div className="sm-auto">
         <button disabled={stale} className="sm-outline" onClick={()=>ask("watch")}><Timer/>有空位自动补选</button>
@@ -118,18 +146,14 @@ function Results({ sm, stale, ask }) {
         </select>
       </div>
     </div>}
-    <p>提交前会再核对余量。退选受学校开放时间、开班人数等限制，不能保证可退。</p>
-    {skipped.length > 0 && <details className="sm-skipped" key={removed.length ? "removed" : "rest"} open={removed.length>0 || undefined}>
-      <summary>未入选原因 · {skipped.length} 条</summary>
-      {skipped.map(({section:c, reason},i)=><Row key={i} item={c} reason={reason}
-        action={c.doJxbId && removed.includes(c.doJxbId) ? <button className="sm-link" onClick={()=>sm.discard(c.doJxbId)}>恢复</button> : null}/>)}
-    </details>}
+    {!scan.partial && <p>提交前会再核对余量。退选受学校开放时间、开班人数等限制，不能保证可退。</p>}
+    {skipped.length > 0 && <Exclusions items={skipped} sm={sm} key={removed.length ? "removed" : "rest"}/>}
   </>;
 }
 
 function ConfirmSelection({ sm, kind, close, stale, categories }) {
   const { plan, form:f, scan } = sm;
-  if (!scan || !plan) return null;
+  if (!kind || !scan || !plan || scan.partial) return null;
   const watch = kind === "watch";
   const category = categories.find(c => String(c.id)===f.category);
   const group = scan.needs.groups.find(g=>g.id===f.groupId);
@@ -166,9 +190,10 @@ export function SmartView() {
   const snap = useSnapshot(state);
   const panel = useRef(null);
   useEffect(() => {
-    if ((sm.scan || sm.error) && panel.current && panel.current.getBoundingClientRect().top > window.innerHeight * .55)
-      panel.current.scrollIntoView({ block: "start" });
-  }, [sm.scan, sm.error]);
+    if (!(sm.scan || sm.error || sm.busy) || !panel.current || !panel.current.getClientRects().length) return;
+    const top = panel.current.getBoundingClientRect().top;
+    if (top > window.innerHeight * .35 || top < 0) panel.current.scrollIntoView({ block:"start" });
+  }, [sm.scan, sm.error, sm.busy]);
   const [confirm,setConfirm] = useState(null);
   const [withdrawing,setWithdrawing] = useState(false);
   const stale = snap.timetableNeedsRefresh || (sm.scan && signature(sm.scan.table) !== signature(snap.timetable));
@@ -188,11 +213,7 @@ export function SmartView() {
         <SmartFilters sm={sm} categories={snap.categories} />
         <div ref={panel} className="sm-stack">
           {snap.timetableNeedsRefresh && <div className="sm-panel sm-line"><p className="sm-warn">请核对上一次提交的结果</p><button className="sm-outline" disabled={sm.busy||snap.timetableLoading} onClick={()=>app.tree.refreshTimetable().catch(app.showError)}><RefreshCw/>刷新本轮已选</button></div>}
-          {(sm.error || sm.note || sm.busy) && <div role={sm.error ? "alert" : "status"} className="sm-panel sm-line sm-feedback">
-            <div>{sm.error ? <CircleAlert/> : sm.busy ? <RefreshCw className="animate-spin"/> : <Check/>}
-              <span>{sm.phase==="watch" && <b>正在自动补选　</b>}{sm.error || sm.note || "正在准备…"}</span></div>
-            {sm.busy && <button className="sm-outline" onClick={sm.stop}><Square/>停止{sm.phase === "scan" ? "筛选" : "补选"}</button>}
-          </div>}
+          <Feedback sm={sm}/>
           <div className="sm-panel">
             <div className="sm-line"><h2><ListChecks/>补选方案</h2>
               {sm.scan && <small><Clock3/>{timeLabel(sm.scan.when)} 查询</small>}

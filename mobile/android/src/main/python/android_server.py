@@ -27,7 +27,9 @@ class PrivateHandler(RequestHandler):
         return True
 
     def end_headers(self):
-        self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; "
+        # Only the packaged WebAssembly optimizer needs dynamic compilation.
+        # Keep eval/Function and inline script execution blocked.
+        self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; "
                          "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
                          "font-src 'self' data: blob:; worker-src 'self' blob:; connect-src 'self' blob:; frame-src 'self'; "
                          "object-src 'none'; base-uri 'none'; form-action 'self'")
