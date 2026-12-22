@@ -1,0 +1,89 @@
+.grab-card {
+  width: min(820px, calc(100vw - 32px));
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.grab-editor {
+  display: grid;
+  gap: 6px;
+}
+
+#grab-expression {
+  min-height: 118px;
+  resize: vertical;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+#grab-expression.monaco-enabled {
+  display: none;
+}
+
+.grab-monaco {
+  height: 140px;
+  border: 1px solid var(--vscode-border);
+  background: var(--vscode-editor-bg);
+}
+
+.grab-status.is-ok {
+  color: var(--vscode-success);
+}
+
+.grab-status.is-error {
+  color: var(--vscode-error);
+}
+
+.grab-preview-tree-row {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  align-items: start;
+  gap: 4px;
+  min-height: 24px;
+  padding: 3px 8px;
+  border-bottom: 1px solid var(--vscode-border-subtle);
+  font-size: 13px;
+}
+
+.grab-preview-tree-row.level-1 {
+  padding-left: 24px;
+}
+
+.grab-preview-tree-row.level-2 {
+  padding-left: 44px;
+}
+
+.grab-preview-tree-row.is-missing {
+  color: var(--vscode-warning);
+}
+
+.grab-preview-tree-row:hover {
+  background: var(--vscode-list-hover-bg);
+}
+
+.grab-preview-tree-row span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: normal;
+}
+
+.grab-settings-form {
+  display: grid;
+  gap: 10px;
+}
+
+.grab-form-row {
+  display: grid;
+  grid-template-columns: 108px minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+.grab-form-control {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}

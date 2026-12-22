@@ -1,0 +1,197 @@
+.grades-view {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  min-width: 0;
+  overflow: auto;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  container-type: inline-size;
+  background: var(--card);
+}
+
+.grades-toolbar,
+.grades-notice {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.grades-toolbar h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.grades-toolbar > [role="status"] {
+  margin-inline-end: auto;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+
+.grades-notice {
+  background: color-mix(in srgb, var(--warning) 6%, transparent);
+  color: var(--warning-foreground);
+  line-height: 1.65;
+}
+
+.grades-notice > span {
+  flex: 1 1 230px;
+}
+
+.grades-filters {
+  display: grid;
+  grid-template-columns: minmax(150px, 1.6fr) minmax(145px, 1.3fr) repeat(3, minmax(90px, 1fr)) auto;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 12px;
+}
+
+.grades-filters select {
+  height: 28px;
+  min-width: 0;
+  padding: 0 6px;
+  text-overflow: ellipsis;
+  border: 1px solid var(--input);
+  border-radius: 7px;
+  background: var(--background);
+  color: var(--foreground);
+}
+
+.grades-view :is(button, summary, select):focus-visible {
+  outline: 2px solid var(--info-foreground);
+  outline-offset: 1px;
+}
+
+.grades-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 10px 0;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--info) 4%, var(--background));
+  border-radius: 9px;
+  margin: 0 12px;
+}
+
+.grades-summary > div {
+  padding: 0 14px;
+  display: grid;
+  gap: 3px;
+  align-content: start;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+
+.grades-summary > div + div {
+  border-left: 1px solid var(--border);
+}
+
+.grades-summary strong {
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--foreground);
+}
+
+.grades-summary > :last-child strong {
+  color: var(--info-foreground);
+}
+
+.grades-view small,
+.grades-method {
+  font-size: 12px;
+  color: var(--muted-foreground);
+  font-weight: normal;
+}
+
+.grades-method {
+  padding: 7px 12px;
+  line-height: 1.7;
+}
+
+.grades-method summary {
+  cursor: pointer;
+}
+
+.grades-method summary span {
+  display: inline-block;
+  padding-left: 12px;
+  color: var(--foreground);
+}
+
+.grades-method p {
+  margin: 4px 0;
+}
+
+.grades-view > [data-slot="table-container"] {
+  flex: 1 0 170px;
+  overflow: auto;
+  border-top: 1px solid var(--border);
+}
+
+.grades-table {
+  font-size: 13px;
+}
+
+.grades-table th,
+.grades-table td {
+  padding: 7px 10px;
+  line-height: 1.45;
+}
+
+.grades-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  height: 32px;
+  box-shadow: 0 1px var(--border);
+  background: var(--popover);
+}
+
+.grades-table th button {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  cursor: pointer;
+}
+
+.grades-table th:is([aria-sort="ascending"], [aria-sort="descending"]) button {
+  color: var(--info-foreground);
+}
+
+.grades-table :is(th, td):nth-child(n+3):nth-child(-n+5) {
+  text-align: right;
+}
+
+.grades-table td:first-child {
+  min-width: 145px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.grades-table td small {
+  display: block;
+  margin-top: 2px;
+}
+
+.grades-empty {
+  text-align: center;
+  color: var(--muted-foreground);
+  padding: 32px 12px;
+}
+
+@container (max-width: 710px) {
+  .grades-filters {
+    grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) auto;
+  }
+  .grades-filters > [data-slot="input-control"] { grid-column: 1 / -2; }
+  .grades-filters > button { grid-area: 1 / -2 / 2 / -1; }
+  .grades-filters select:nth-of-type(even) { grid-column: 2 / -1; }
+  .grades-summary > div { padding: 0 8px; }
+  .grades-summary strong { font-size: 19px; }
+}

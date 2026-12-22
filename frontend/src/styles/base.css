@@ -1,0 +1,102 @@
+:root {
+  color-scheme: dark;
+  --vscode-editor-bg: var(--background);
+  --vscode-side-bg: var(--card);
+  --vscode-panel-bg: var(--background);
+  --vscode-panel-header-bg: var(--muted);
+  --vscode-input-bg: var(--input);
+  --vscode-input-border: var(--border);
+  --vscode-button-bg: var(--secondary);
+  --vscode-button-hover-bg: hsl(var(--secondary) / 0.9);
+  --vscode-button-active-bg: hsl(var(--secondary) / 0.8);
+  --vscode-list-hover-bg: var(--accent);
+  --vscode-list-active-bg: var(--accent);
+  --vscode-list-selection-bg: hsl(var(--accent) / 0.5);
+  --vscode-list-selection-hover-bg: hsl(var(--accent) / 0.7);
+  --vscode-focus-border: var(--ring);
+  --vscode-border: var(--border);
+  --vscode-border-subtle: hsl(var(--border) / 0.6);
+  --vscode-fg: var(--foreground);
+  --vscode-fg-strong: var(--foreground);
+  --vscode-fg-muted: var(--muted-foreground);
+  --vscode-fg-subtle: hsl(var(--muted-foreground) / 0.7);
+  --vscode-accent: var(--primary);
+  --vscode-accent-hover: hsl(var(--primary) / 0.9);
+  --vscode-warning: var(--warning);
+  --vscode-info: var(--info);
+  --vscode-success: var(--success);
+  --vscode-error: var(--destructive);
+  --vscode-error-soft: hsl(var(--destructive) / 0.85);
+  --vscode-purple: hsl(280deg 50% 60%);
+  --vscode-gray: var(--muted-foreground);
+  --vscode-overlay-bg: hsl(0deg 0% 0% / 0.52);
+  --vscode-shadow: 0 12px 38px hsl(0deg 0% 0% / 0.45);
+  --vscode-shadow-menu: 0 8px 24px hsl(0deg 0% 0% / 0.35);
+  --vscode-hover-alpha: hsl(0deg 0% 100% / 0.035);
+  --vscode-hover-alpha-strong: hsl(0deg 0% 100% / 0.08);
+  --vscode-row-border: hsl(0deg 0% 100% / 0.025);
+  --vscode-badge-border: hsl(0deg 0% 60% / 0.26);
+  --vscode-success-border: hsl(var(--success) / 0.36);
+  --vscode-info-border: hsl(var(--info) / 0.36);
+  --vscode-warning-border: hsl(var(--warning) / 0.36);
+  --vscode-error-border: hsl(var(--destructive) / 0.36);
+  --vscode-purple-border: hsl(280deg 50% 60% / 0.42);
+
+  --left-pane-width: 65vw;
+  --detail-height: 150px;
+  --activity-height: 220px;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+* {
+  scrollbar-color: var(--vscode-list-active-bg) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 12px;
+  height: 12px;
+}
+
+::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: 10px;
+  background: var(--vscode-list-active-bg);
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--vscode-button-hover-bg);
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+body {
+  margin: 0;
+  overflow: hidden;
+  background: var(--vscode-editor-bg);
+  color: var(--vscode-fg);
+}
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--vscode-overlay-bg);
+}
+
+.eyebrow {
+  color: var(--vscode-fg-muted);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}

@@ -1,0 +1,33 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+.runtime/
+jwxt/web/.frontend-*/
+*.log
+*.har
+.env*
+node_modules/
+
+# Local state and OS files
+.DS_Store
+.jwxt_credentials.json
+.ruff_cache/
+
+# Docs artifacts
+docs/*.json
+docs/*.har
+
+# Local Android build files and signing material
+mobile/android/.gradle/
+local.properties
+*.keystore
+*.jks
+*.p12
+*.dpapi

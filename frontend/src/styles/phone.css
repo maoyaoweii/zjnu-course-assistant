@@ -1,0 +1,127 @@
+/* Handsets: scroll within each workspace and keep actions available without hover. */
+@media (max-width: 640px) {
+  #login-overlay {
+    padding: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom));
+    scroll-padding-block: 16px 72px;
+    overscroll-behavior: contain;
+  }
+  #login-overlay section { flex: none; padding: 18px; overflow-wrap: anywhere; }
+  #login-overlay :is(button, input) { min-height: 44px; }
+  #cookie-input { font-size: 16px; }
+
+  /* Keep the sheet and its plain or ScrollArea body inside a resized viewport. */
+  [data-slot=dialog-viewport] {
+    grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
+    padding: 0;
+  }
+  [data-slot=dialog-popup] {
+    width: 100%;
+    max-height: calc(100dvh - max(10px, env(safe-area-inset-top)));
+    padding-bottom: env(safe-area-inset-bottom);
+    overflow: auto;
+    overflow-wrap: anywhere;
+    border-radius: 16px 16px 0 0;
+  }
+  [data-slot=dialog-header] { padding: 16px 48px 12px 16px; }
+  [data-slot=dialog-title] { font-size: 18px; line-height: 1.3; }
+  [data-slot=dialog-panel] { padding: 4px 16px 16px; }
+  [data-slot=dialog-popup] > [data-slot=dialog-panel] { min-height: 100px; overflow: auto; }
+  [data-slot=dialog-footer] { flex-flow: row wrap; justify-content: end; padding: 10px 16px; }
+  [data-slot=dialog-footer] button { white-space: normal; height: auto; }
+  [data-slot=dialog-popup] > button, [data-slot=dialog-footer] button,
+  [data-slot=menu-item], [data-slot=menu-checkbox-item], [data-slot=select-item],
+  [data-slot=dialog-panel] :is([data-slot=input], [data-slot=select-trigger]) { min-height: 40px; }
+  [data-slot=popover-popup], [data-slot=menu-popup] { max-width: calc(100vw - 16px); overflow: auto; }
+  .class-meta, .debug-grid { grid-template-columns: 84px minmax(0, 1fr); }
+  .grab-form-row, .grab-editor, .course-filter-grid { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .time-row button { min-height: 34px; min-width: 0; }
+
+  /* Course and class details wrap inside a row. Keep identifiers and capacity visible. */
+  [data-slot=tabs-content] > div:has(+ .tree-result-toolbar) > * { min-height: 40px; }
+  [data-slot=tabs-content] > div:has(+ .tree-result-toolbar) button[aria-label] { opacity: 1; width: 32px; height: 36px; }
+  [data-slot=tabs-content]:has(> .tree-result-toolbar) { overflow-y: auto; }
+  #course-tree { min-height: 136px; }
+  .tree-result-toolbar, .academic-toolbar { flex: none; gap: 4px; }
+  .tree-actions { margin: 0; flex-wrap: wrap; }
+  .tree-actions button { padding-inline: 6px; }
+  .tree-result-filter input { font-size: 16px; min-height: 38px; }
+  :is(.tree-result-toolbar, .academic-toolbar, .academic-filter-menu) button { min-height: 40px; }
+  .tree-children, .tree-children > .border-l-2 { margin-left: 6px; padding-left: 3px; }
+  :is(#course-tree, .academic-tree) [role=treeitem] { min-height: 48px; padding: 5px 4px; }
+  :is(#course-tree, .academic-tree) [role=treeitem] > button { width: 30px; height: 40px; }
+  .tree-row-grid > button:not(:first-child), .academic-node-grid > button {
+    opacity: 1;
+    width: 40px;
+    height: 40px;
+  }
+  .tree-row-grid { grid-template-columns: 32px minmax(0, 1fr) 40px; }
+  .tree-row-grid > button:first-child { justify-self: center; width: 22px; height: 22px; }
+  .tree-row-grid > button:first-child::after { content: ""; position: absolute; inset: -8px; }
+  .tree-table { gap: 3px 8px; font-size: 12px; }
+  .tree-table > span, .academic-node-title { white-space: normal; overflow-wrap: anywhere; }
+  .tree-course-table, .tree-class-table { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tree-table-main { font-size: 14px; font-weight: 500; }
+  .tree-course-table .tree-table-code, .tree-table-main, .tree-table-time, .tree-table-location { grid-column: 1 / -1; }
+
+  /* Academic progress: show the status below the title and retain all table columns. */
+  .academic-tree-head { grid-template-columns: 28px minmax(0, 1fr) 76px 40px; }
+  .academic-node-grid { grid-template-columns: minmax(0, 1fr) 76px 40px; row-gap: 3px; }
+  .academic-node-grid > .academic-node-state:nth-child(3) { display: flex; grid-area: 2 / 1 / 3 / 3; flex-wrap: wrap; }
+  .academic-node-grid > button { grid-area: 1 / 3 / 3 / 4; }
+  .credit-summary { padding: 12px; overflow-wrap: anywhere; }
+  .credit-breakdown { grid-template-columns: minmax(0, 1fr); }
+  .credit-breakdown :is(label, summary), .academic-view button { min-height: 38px; }
+  .credit-breakdown input[type=checkbox] { width: 18px; height: 18px; flex: none; }
+  .academic-course-table { min-width: 760px; }
+  #academic-status .academic-course-table :is(td, th) { display: table-cell; }
+  #academic-status .academic-course-table :is(td, th):first-child { width: 140px; }
+  .grades-view :is(input, select, button), .grades-method summary { min-height: 40px; }
+  .grades-view .grades-filters > button { width: 40px; }
+  .grades-view .grades-table th { padding-block: 0; }
+  .grades-view .grades-table td:first-child, #timetable-detail td:first-child {
+    min-width: 128px; max-width: 40vw; white-space: normal; overflow-wrap: anywhere;
+  }
+  :is(.academic-course-table, .grades-table, #timetable-detail) :is(td, th):first-child {
+    position: sticky; left: 0; z-index: 1; background: var(--card); box-shadow: 1px 0 var(--border);
+  }
+  :is(.grades-table, #timetable-detail) th { z-index: 2; }
+  :is(.grades-table, #timetable-detail) th:first-child { z-index: 3; }
+
+  /* Selected-course grid scrolls independently of its details. */
+  #tab-timetable { overflow-y: auto; }
+  #tab-timetable > div:first-child { gap: 4px; }
+  #tab-timetable > div:first-child > div:nth-child(2) { order: 1; width: 100%; }
+  #tab-timetable > div:first-child > div:nth-child(2) button { flex: 1; }
+  #tab-timetable > div:first-child button { min-height: 40px; padding-inline: 6px; }
+  #tab-timetable .timetable-wrap { min-height: 154px; }
+  #timetable-table { min-width: 680px; overflow-wrap: anywhere; }
+  #timetable-table th:first-child { left: 0; width: 40px; }
+  #timetable-table thead th:first-child { z-index: 2; }
+  #timetable-table tbody th { top: auto; }
+  #timetable-detail table { min-width: 740px; }
+  #timetable-detail th:last-child { right: 0; z-index: 2; }
+  #timetable-detail button { min-width: 40px; min-height: 40px; }
+  #timetable-detail td:last-child { position: sticky; right: 0; background: var(--card); }
+
+  /* Avoid nested full-height flex panes squeezing plans or candidate results to zero. */
+  .schedule-nav [data-slot=tabs-list] { overflow-x: auto; justify-content: start; }
+  .schedule-nav [data-slot=tabs-tab] { flex: 1 0 auto; height: 40px; }
+  .schedule-view > [data-slot=tabs-content] { overflow: auto; }
+  .schedule-view :is(.candidate-tab, .plans-tab, .schedule-scroll) { display: block; height: auto; }
+  .schedule-view :is(.plan-view, .plan-preview) { display: block; overflow: visible; }
+  .schedule-view :is(.plan-stage, .plan-cockpit, .execute-content, .execution-actions) { grid-template-columns: minmax(0, 1fr); }
+  .schedule-view :is(.schedule-actions button, .candidate-scope, .candidate-required, .execution-actions button) { min-height: 40px; }
+  .schedule-view .candidate-line { grid-template-columns: minmax(0, 1fr) auto auto 38px; }
+  .schedule-view .candidate-toggle .truncate { white-space: normal; overflow-wrap: anywhere; }
+  .schedule-view .schedule-remove, .rule-row > .rule-info ~ button { width: 36px; min-height: 40px; }
+  .schedule-view .rule-row { grid-template-columns: auto minmax(0, 1fr) 36px; }
+  .rule-section[data-kind=soft] .rule-row { grid-template-columns: 32px 24px auto minmax(0, 1fr) 36px; }
+  .schedule-view .rule-grip { width: 32px; height: 40px; }
+
+  .smart-panel .sm-wrap :is(input, select, button, summary) { min-height: 40px; max-width: 100%; }
+  .smart-panel .sm-wrap input { font-size: 16px; }
+  .sm-wrap .sm-line { flex-wrap: wrap; }
+  .sm-wrap .sm-actions > *, .sm-wrap .sm-filters select { width: 100%; }
+  .sm-wrap .sm-auto > * { flex: 1 1 auto; }
+  .sm-wrap .sm-tags, .sm-confirm { overflow-wrap: anywhere; }
+}

@@ -1,0 +1,23 @@
+.class-meta {
+  display: grid;
+  grid-template-columns: 92px 1fr;
+  gap: 6px;
+  margin-bottom: 5px;
+  font-size: 13px;
+}
+
+.class-meta > div:first-child {
+  color: var(--vscode-fg-muted);
+}
+
+.debug-grid {
+  display: grid;
+  grid-template-columns: 120px 1fr;
+  gap: 5px 8px;
+  margin-top: 8px;
+  font-size: 12px;
+}
+
+.debug-grid > div:nth-child(odd) {
+  color: var(--vscode-fg-muted);
+}

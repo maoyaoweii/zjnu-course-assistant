@@ -1,0 +1,84 @@
+# Requires PowerShell 7, Android SDK 34, JDK 17, Gradle 8.8 and a synced uv project.
+[CmdletBinding()]
+param(
+    [string]$GradleExe,
+    [string]$Jdk,
+    [switch]$Offline,
+    [switch]$SkipLint,
+    [switch]$TestOnly
+)
+$ErrorActionPreference = 'Stop'
+$root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
+$work = Join-Path (Split-Path $root -Parent) 'work/android'
+$output = Join-Path (Split-Path $root -Parent) 'outputs'
+if (-not $GradleExe) {
+    $gradleFolder = Join-Path $HOME '.gradle/wrapper/dists/gradle-8.8-bin'
+    $GradleExe = Get-ChildItem $gradleFolder -Recurse -Filter gradle.bat -ErrorAction SilentlyContinue |
+        Select-Object -First 1 -ExpandProperty FullName
+    if (-not $GradleExe) { $GradleExe = (Get-Command gradle.bat).Source }
+}
+if (-not $Jdk) {
+    $Jdk = "$env:ProgramFiles\Zulu\zulu-17"
+    if (-not (Test-Path "$Jdk\bin\keytool.exe")) { $Jdk = $env:JAVA_HOME }
+}
+$uv = "$HOME\.local\bin\uv.exe"
+if (-not (Test-Path $uv)) { $uv = (Get-Command uv.exe).Source }
+[IO.Directory]::CreateDirectory($work) | Out-Null
+$env:JAVA_HOME = $Jdk
+$env:UV_CACHE_DIR = "$work\uv"
+$env:ANDROID_USER_HOME = "$work\.android"
+$env:GRADLE_USER_HOME = "$work\gradle"
+$env:TEMP = $work
+$env:TMP = $work
+$env:GRADLE_OPTS = "-Duser.home=""$work"""
+if ($env:HTTPS_PROXY) {
+    $proxy = [Uri]$env:HTTPS_PROXY
+    if ($proxy.Scheme -eq "http" -and $proxy.Host -and $proxy.Port -gt 0) {
+        $env:GRADLE_OPTS += " -Dhttps.proxyHost=$($proxy.Host) -Dhttps.proxyPort=$($proxy.Port) -Dhttp.proxyHost=$($proxy.Host) -Dhttp.proxyPort=$($proxy.Port)"
+    }
+}
+if (-not (Test-Path "$env:ANDROID_HOME\platforms\android-34\android.jar")) { throw "Android SDK platform 34 is required" }
+$tools = "$env:ANDROID_HOME\build-tools\34.0.0"
+if (-not (Test-Path "$tools\apksigner.bat")) { throw "Android SDK Build Tools 34.0.0 required" }
+$keystore = Join-Path $work 'assistant.p12'
+$secret = Join-Path $work 'assistant.dpapi'
+Push-Location $PSScriptRoot
+try {
+    if (-not (Test-Path -LiteralPath $secret)) {
+        if (Test-Path -LiteralPath $keystore) { throw 'Existing key is missing its DPAPI secret. Restore it before building.' }
+        $password = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+        $password | ConvertTo-SecureString -AsPlainText -Force | ConvertFrom-SecureString |
+            Set-Content -LiteralPath $secret -Encoding ascii
+        $password = $null
+    }
+    $protected = Get-Content -LiteralPath $secret | ConvertTo-SecureString
+    $env:ZJNU_APK_SECRET = [Net.NetworkCredential]::new('', $protected).Password
+    if (-not (Test-Path -LiteralPath $keystore)) {
+        & "$Jdk\bin\keytool.exe" -genkeypair -keystore $keystore -storetype PKCS12 -storepass:env ZJNU_APK_SECRET -alias assistant -keypass:env ZJNU_APK_SECRET -dname "CN=ZJNU Assistant Local Build" -keyalg RSA -keysize 3072 -validity 10000
+        if ($LASTEXITCODE) { throw 'Could not create a local signing key' }
+    }
+    & $uv run --project $root --no-sync python stage.py $work
+    if ($LASTEXITCODE) { throw 'Python staging failed' }
+    $options = @("--project-cache-dir", "$work\cache", "-Pstage=$work", "-PuvPath=$uv", "--console", "plain",
+                 "--max-workers", "10", "-Dorg.gradle.jvmargs=-Xmx2048m -Duser.home=$work")
+    if ($Offline) { $options += '--offline' }
+    if ($SkipLint) { $options += @('-x', 'lintVitalRelease') }
+    & $GradleExe @options assembleRelease
+    if ($LASTEXITCODE) { throw 'Gradle failed' }
+    $apk = Join-Path $work 'build/outputs/apk/release/ZJNUAssistant-release.apk'
+    & "$tools\apksigner.bat" verify --verbose $apk
+    if ($LASTEXITCODE) { throw 'Invalid signature' }
+    & "$tools\zipalign.exe" -c 4 $apk
+    if ($LASTEXITCODE) { throw 'Invalid APK alignment' }
+    & $uv run --project $root --no-sync python -I -S verify.py $apk
+    if ($LASTEXITCODE) { throw 'Offline APK integration checks failed' }
+    if (-not $TestOnly) {
+        [IO.Directory]::CreateDirectory($output) | Out-Null
+        $target = Join-Path $output '浙师大综合教务助手-2.3.apk'
+        Copy-Item -LiteralPath $apk -Destination $target -Force
+        Get-FileHash -LiteralPath $target -Algorithm SHA256
+    }
+} finally {
+    $env:ZJNU_APK_SECRET = $null
+    Pop-Location
+}
