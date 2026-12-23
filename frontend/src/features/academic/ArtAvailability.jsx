@@ -9,7 +9,7 @@ import "./art-availability.css";
 import { artCourseKind } from "./artGuide.js";
 
 const pageLimit = 6;
-const filters = { hasCapacity: ["1"], timeConflict: ["0"] };
+const filters = { hasCapacity: ["1"] };
 
 async function queryArtCourses(categoryId, current) {
   const matches = new Map();
@@ -96,13 +96,13 @@ export function ArtAvailability() {
     {result && <div role="status">
       {result.partial && <div>仅查前 {pageLimit} 页，后续课程待核对。</div>}
       <label className="flex gap-2 items-center mb-1"><input type="checkbox" checked={allArts} onChange={e => setAllArts(e.target.checked)} />也显示其他艺术素养课</label>
-      {visible.length === 0 ? <div>暂未找到有余量且无冲突的{allArts ? "艺术素养课" : "鉴赏课"}</div>
+      {visible.length === 0 ? <div>已查范围内暂未找到有余量的{allArts ? "艺术素养课" : "鉴赏课"}</div>
         : <ul>{visible.map(course => <li key={course.code}>
           <button type="button" title="在课程树新标签中查询" onClick={() => openCourse(app.tree, result.categoryId, course).catch(app.showError)}>
             <span>{course.name}{course.kind === "unknown" && "（分类待核）"}</span><code>{course.code}</code><ArrowUpRight size={14} aria-label="前往课程树" />
           </button>
         </li>)}</ul>}
     </div>}
-    <div className="art-availability-note">按 2026–2027 学年第二学期手册核对课号。只查余量，选课前请确认分项和上课时间。</div>
+    <div className="art-availability-note">按 2026–2027 学年第二学期手册核对课号。这里只查余量，尚未排除时间冲突。选课前请核对分项和上课时间。</div>
   </div>;
 }

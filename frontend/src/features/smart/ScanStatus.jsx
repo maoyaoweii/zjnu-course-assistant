@@ -113,7 +113,7 @@ export function ScanReport({scan,plan,refresh}) {
         <h3>未入选原因统计</h3>
         {reasons.map(([reason,n])=><div className="sm-reason-line" key={reason}><span>{reason}</span><strong>{n} 条</strong></div>)}
       </>}
-      {stats.pages > 0 && <p>目录查询已要求有余量、无已知冲突。统计按返回的课程和教学班分别计数，未返回的满班或冲突课程无法统计。</p>}
+      {stats.pages > 0 && <p>目录只查有余量的课程，助手按教学班的周次和节次核对冲突。课程和教学班分别计数，统计不含教务系统未返回的满班。</p>}
     </details>
   </div>;
 }

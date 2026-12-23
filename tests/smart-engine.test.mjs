@@ -46,7 +46,7 @@ function scanner({ current = table(), pages, classes } = {}) {
     async post(path, payload) {
       assert.equal(path, "/api/courses/search");
       const { categoryId, page } = payload;
-      assert.deepEqual(payload.filters, { hasCapacity: ["1"], timeConflict: ["0"] });
+      assert.deepEqual(payload.filters, { hasCapacity: ["1"] });
       queries.push([categoryId, page]);
       return { categoryId, page, nextPage: page + 1, hasMore: page < byPage[categoryId].length,
         courses: byPage[categoryId][page - 1] };

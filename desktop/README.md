@@ -1,6 +1,6 @@
-# 浙师大综合教务助手 2.5.1 · Windows 桌面版
+# 浙师大综合教务助手 2.5.2 · Windows 桌面版
 
-双击 `浙师大综合教务助手-2.5.1.exe` 即可运行。适用环境为 Windows 10 或 11 x64，需安装 .NET Framework 4.8 和 Microsoft Edge WebView2 运行时。程序自带 Python 和前端资源，无须另装 Python、Bun 或手动启动网页服务。此工具由第三方开发，成绩、课表、考试及选退课结果以校方系统为准。
+双击 `浙师大综合教务助手-2.5.2.exe` 即可运行。适用环境为 Windows 10 或 11 x64，需安装 .NET Framework 4.8 和 Microsoft Edge WebView2 运行时。程序自带 Python 和前端资源，无须另装 Python、Bun 或手动启动网页服务。此工具由第三方开发，成绩、课表、考试及选退课结果以校方系统为准。
 
 ## 使用与退出
 
@@ -37,12 +37,12 @@ uv run --offline --no-sync python -I -X utf8 -B desktop\build.py
 
 默认读取仓库的 `.runtime`、`.venv\Lib\site-packages` 和 `jwxt\web\static`。可用 `--runtime` 指定完整的 Windows x64 Python 3.14 安装目录，用 `--node-modules` 指定前端依赖目录。构建工具首次从 NuGet 下载固定版本的 WebView2 SDK 并校验 SHA-256，后续复用 `..\work\desktop\webview2.nupkg`。
 
-构建脚本会核对应用清单和程序集版本，扫描压缩包内的文件名和个人路径，再运行无界面的本机自检。自检检查 WebView2 运行时、本地首页、WebAssembly 模块的响应类型与文件头、登录状态、关闭检查接口和请求隔离，并确认未登录时成绩、学期课表及考试接口拒绝访问。自检禁止 Python 服务主动联网，不登录学校系统。构建脚本还会检查临时目录是否清理完成。通过后生成 `..\outputs\浙师大综合教务助手-2.5.1.exe`，与旧版程序分开存放。可用 `--work` 和 `--output` 分别更改中间目录与成品目录。
+构建脚本会核对应用清单和程序集版本，扫描压缩包内的文件名和个人路径，再运行无界面的本机自检。自检检查 WebView2 运行时、本地首页、WebAssembly 模块的响应类型与文件头、登录状态、关闭检查接口和请求隔离，并确认未登录时成绩、学期课表及考试接口拒绝访问。自检禁止 Python 服务主动联网，不登录学校系统。构建脚本还会检查临时目录是否清理完成。通过后生成 `..\outputs\浙师大综合教务助手-2.5.2.exe`，与旧版程序分开存放。可用 `--work` 和 `--output` 分别更改中间目录与成品目录。
 
 如需对已有 EXE 再次自检，可在 PowerShell 中运行下列命令。退出码为 0 表示通过。
 
 ```powershell
-$app = Start-Process -FilePath '..\outputs\浙师大综合教务助手-2.5.1.exe' -ArgumentList '--self-test' -WindowStyle Hidden -Wait -PassThru
+$app = Start-Process -FilePath '..\outputs\浙师大综合教务助手-2.5.2.exe' -ArgumentList '--self-test' -WindowStyle Hidden -Wait -PassThru
 $app.ExitCode
 ```
 

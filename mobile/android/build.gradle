@@ -32,8 +32,8 @@ android {
         applicationId 'cn.local.zjnu.assistant'
         minSdk 24
         targetSdk 34
-        versionCode 26
-        versionName '2.5.1'
+        versionCode 27
+        versionName '2.5.2'
         ndk { abiFilters 'arm64-v8a', 'x86_64' }
     }
     signingConfigs {

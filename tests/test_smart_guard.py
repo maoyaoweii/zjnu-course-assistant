@@ -230,6 +230,48 @@ class SmartGuardTests(unittest.TestCase):
         core.execute_withdraw.assert_called_once()
         self.assertEqual(core.execute_withdraw.call_args.args[:2], ("fresh-withdraw", "X"))
 
+    def test_string_withdrawal_requires_the_exact_timetable_change(self):
+        target = self.enrolled | dict(sfktk="1")
+        keep = self.section | dict(kcmc="保留课程", xf="2.5")
+        other = keep | dict(jxb_id="other", kch_id="B")
+        rotated = keep | dict(do_jxb_id="rotated")
+        confirm = dict(session=self.expected["session"], jxbId="prior", classNo="10001", name="原有课")
+        request = dict(kchId="X", doJxbId="old", withdrawSelection=confirm)
+        for name, status, body, before, after, ok in (
+            ("removed", 200, "1", [keep, target, other], [other, rotated], True),
+            ("last course", 200, "1", [target], [], True),
+            ("still present", 200, "1", [keep, target], [rotated, target], False),
+            ("partial read", 200, "1", [keep, target], [], False),
+            ("different class", 200, "1", [keep, target], [keep | dict(jxb_id="new")], False),
+            ("other course", 200, "1", [keep, target], [keep | dict(kch_id="new")], False),
+            ("unknown row", 200, "1", [keep | dict(jxb_id=""), target], [keep | dict(jxb_id="")], False),
+            ("server error", 503, "1", [target], [], False),
+            ("ambiguous flag", 200, "0", [target], [], False),
+            ("boolean", 200, True, [target], [], False),
+            ("numeric", 200, 1, [target], [], False),
+            ("refresh failed", 200, "1", [target], core.JwxtError("offline"), False),
+        ):
+            with self.subTest(case=name):
+                core.fetch_choosed_list.side_effect = [before, after]
+                reply = Mock(status_code=status, text="", headers={})
+                reply.json.return_value = body
+                core.execute_withdraw.reset_mock()
+                core.execute_withdraw.return_value = reply
+                result = self.service.withdraw_class(request)
+                self.assertIs(result["ok"], ok)
+                self.assertIs(result["uncertain"], not ok)
+                self.assertIn("退课成功" if ok else "待核对", result["message"])
+                core.execute_withdraw.assert_called_once()
+
+    def test_string_ack_alone_never_confirms_choose_or_unguarded_withdraw(self):
+        reply = Mock(status_code=200, text="", headers={})
+        reply.json.return_value = "1"
+        core.execute_choose.return_value = core.execute_withdraw.return_value = reply
+        for method in (self.service.choose_class, self.service.withdraw_class):
+            result = method(self.payload)
+            self.assertFalse(result["ok"])
+            self.assertTrue(result["uncertain"])
+
     def test_ordinary_choose_still_uses_existing_flow(self):
         del self.payload["smartSelection"]
         self.assertTrue(self.service.choose_class(self.payload)["ok"])

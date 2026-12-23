@@ -1191,6 +1191,7 @@ class JWXTWebService(GrabTaskMixin, ScheduleMixin, GradesMixin, TermMixin, Smart
         with self.lock:
             self._require_auth()
             kch_id, do_jxb_id = self._operation_ids(payload)
+            remaining = None
             if "withdrawSelection" in payload:
                 expected = payload["withdrawSelection"]
                 self._check_smart_session(expected)
@@ -1207,11 +1208,19 @@ class JWXTWebService(GrabTaskMixin, ScheduleMixin, GradesMixin, TermMixin, Smart
                     raise ValueError("教学班已变化或当前不可退，请核对本轮已选。")
                 self._check_smart_session(expected)
                 do_jxb_id = matches[0]["doJxbId"]
+                # Operation IDs rotate on refresh. Compare the other stable rows,
+                # including multiplicity, to detect partial or stale reads.
+                rows = current["entries"]
+                if (all(r["kchId"].strip() and r["jxbId"].strip() for r in rows)
+                        and sum(r["jxbId"] == expected["jxbId"] for r in rows) == 1):
+                    remaining = sorted((r["kchId"], r["jxbId"]) for r in rows if r is not matches[0])
             self._log_info(f"提交退课: {kch_id or '-'}")
             res = self.mod.execute_withdraw(do_jxb_id, kch_id, self._log_debug)
-            return self._response_with_timetable(res, action="退课", subject=kch_id)
+            return self._response_with_timetable(res, action="退课", subject=kch_id,
+                                                 expected_remaining=remaining)
 
-    def _response_with_timetable(self, res, action: str = "操作", subject: str = ""):
+    def _response_with_timetable(self, res, action: str = "操作", subject: str = "",
+                                 *, expected_remaining=None):
         # 请求可能已经生效。刷新失败后，旧缓存也不能作为继续提交的依据。
         self.timetable_cache = None
         payload = {}
@@ -1225,6 +1234,15 @@ class JWXTWebService(GrabTaskMixin, ScheduleMixin, GradesMixin, TermMixin, Smart
         ok, message = self._parse_operation_result(payload, res)
         try:
             timetable = self.fetch_timetable(refresh=True)
+            # The withdrawal endpoint can acknowledge with the JSON string "1".
+            # Only a verified before/after difference can confirm this response.
+            if (action == "退课" and expected_remaining is not None and payload == "1"
+                    and res is not None and 200 <= res.status_code < 300):
+                actual = sorted((r["kchId"], r["jxbId"]) for r in timetable["entries"])
+                if actual == expected_remaining:
+                    ok, message = True, "退课成功，已核对本轮已选"
+                else:
+                    message = "退课后的已选课程与预期不一致"
         except core.SessionExpiredError:
             raise
         except core.JwxtError:

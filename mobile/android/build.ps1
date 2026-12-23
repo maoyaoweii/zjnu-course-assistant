@@ -42,7 +42,10 @@ $tools = "$env:ANDROID_HOME\build-tools\34.0.0"
 if (-not (Test-Path "$tools\apksigner.bat")) { throw "Android SDK Build Tools 34.0.0 required" }
 $keystore = Join-Path $work 'assistant.p12'
 $secret = Join-Path $work 'assistant.dpapi'
-$previous = Join-Path $output '浙师大综合教务助手-2.5.apk'
+$previous = Join-Path $output '浙师大综合教务助手-2.5.1.apk'
+if (-not (Test-Path -LiteralPath $previous -PathType Leaf)) {
+    $previous = Join-Path $output '浙师大综合教务助手-2.5.apk'
+}
 
 # With a previous local release, never silently create an incompatible signing key.
 function Get-AssistantSigningDigest([string] $ApkPath) {
@@ -87,11 +90,11 @@ try {
     & "$tools\apksigner.bat" verify --verbose $apk
     if ($LASTEXITCODE) { throw 'Invalid signature' }
     $badging = & "$tools\aapt.exe" dump badging $apk
-    if ($LASTEXITCODE -or -not ($badging -match "^package: name='cn\.local\.zjnu\.assistant' versionCode='26' versionName='2\.5\.1'")) {
-        throw 'Expected cn.local.zjnu.assistant version 2.5.1 (26).'
+    if ($LASTEXITCODE -or -not ($badging -match "^package: name='cn\.local\.zjnu\.assistant' versionCode='27' versionName='2\.5\.2'")) {
+        throw 'Expected cn.local.zjnu.assistant version 2.5.2 (27).'
     }
     if ($previousDigest -and (Get-AssistantSigningDigest $apk) -ne $previousDigest) {
-        throw 'Signing certificate differs from the previous 2.5 release. Cannot install as an update.'
+        throw 'Signing certificate differs from the previous release. Cannot install as an update.'
     }
     & "$tools\zipalign.exe" -c 4 $apk
     if ($LASTEXITCODE) { throw 'Invalid APK alignment' }
@@ -99,7 +102,7 @@ try {
     if ($LASTEXITCODE) { throw 'Offline APK integration checks failed' }
     if (-not $TestOnly) {
         [IO.Directory]::CreateDirectory($output) | Out-Null
-        $target = Join-Path $output '浙师大综合教务助手-2.5.1.apk'
+        $target = Join-Path $output '浙师大综合教务助手-2.5.2.apk'
         Copy-Item -LiteralPath $apk -Destination $target -Force
         Get-FileHash -LiteralPath $target -Algorithm SHA256
     }

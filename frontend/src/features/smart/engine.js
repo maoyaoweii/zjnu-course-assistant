@@ -137,7 +137,9 @@ export async function discover(io, f, categories, profile, previous = []) {
       let data;
       try {
         data = await io.post("/api/courses/search", {
-          categoryId: source.id, page, filters: {hasCapacity:["1"], timeConflict:["0"]},
+          // The school's conflict filter can omit eligible sections. The planner
+          // and submit guard both check actual week/day/period slots locally.
+          categoryId: source.id, page, filters: {hasCapacity:["1"]},
         });
         if (!Array.isArray(data?.courses) || typeof data.hasMore !== "boolean" ||
             (data.categoryId != null && String(data.categoryId) !== String(source.id)) ||

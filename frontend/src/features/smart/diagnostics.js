@@ -23,7 +23,7 @@ export function explainEmpty(scan, plan, removed) {
   }
   if (scan.table.currentCredit >= scan.table.maxCredit) return "已达到本轮学分上限。";
   if (plan.done) return "所选范围没有可自动补选的缺口，请核对上方分项。";
-  if (!scan.offered) return "教务系统没有返回有余量且无已知冲突的课程。请确认选课大类和开放时间，或去选课中心取消余量限制后核对。";
+  if (!scan.offered) return "教务系统未返回有余量的课程。请确认选课大类和开放时间，或去选课中心取消余量限制后核对。";
   const reasons = rankedReasons(scan, plan);
   if (!scan.matched) {
     const top = reasons[0]?.[0];
