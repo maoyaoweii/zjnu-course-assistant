@@ -1,0 +1,38 @@
+name: Import verified v2.5.2 sources
+on:
+  push:
+    branches: [import-v252]
+permissions:
+  contents: write
+jobs:
+  update:
+    if: github.repository == 'maoyaoweii/zjnu-course-assistant' && github.actor == 'maoyaoweii'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: main
+      - name: Verify the source archive and update the exact main revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '85d087737ed30316eafba362395a1b762e30ed02'
+          test "$(git rev-parse 'HEAD^{tree}')" = '6e29c3d9c63665be2437fa0f051ed22fc0d4bb4e'
+          git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
+          git show "$GITHUB_SHA:ZJNU-Assistant-2.5.2-Source.zip" > "$RUNNER_TEMP/source.zip"
+          printf '%s  %s\n' '595c0e6562039f151b29fec29e44dac3dd870bc00d1e078f2ab4d15fbc1220f2' "$RUNNER_TEMP/source.zip" | sha256sum -c -
+          python3 -m zipfile -e "$RUNNER_TEMP/source.zip" "$RUNNER_TEMP/source"
+          git rm -- 'jwxt/web/static/assets/html-nkvJiUt8.js'
+          git rm -- 'jwxt/web/static/assets/index-C5Wg2aQH.js'
+          git rm -- 'jwxt/web/static/assets/index-rWvrCYCs.css'
+          git rm -- 'jwxt/web/static/assets/jsonMode-CRhkkgtj.js'
+          git rm -- 'jwxt/web/static/assets/pdf-D7FHH7SB.js'
+          cp -a "$RUNNER_TEMP/source/zhengfang-course-selector/." ./
+          git -c core.autocrlf=false add -f -- .
+          test "$(git ls-files | wc -l)" -eq 224
+          test "$(git write-tree)" = '2c8e21c720c309b0f90a25243d6c4e8c70b9dffa'
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m '发布浙师大综合教务助手 v2.5.2 源码与测试'
+          git push origin HEAD:refs/heads/main
