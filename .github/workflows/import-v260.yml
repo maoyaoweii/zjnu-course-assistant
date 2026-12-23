@@ -1,0 +1,38 @@
+name: Import verified v2.6.0 sources
+on:
+  push:
+    branches: [import-v260]
+permissions:
+  contents: write
+jobs:
+  update:
+    if: github.repository == 'maoyaoweii/zjnu-course-assistant' && github.actor == 'maoyaoweii'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: main
+      - name: Verify the source archive and update the exact main revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '5436c5e323841eac0e9653b86ade233477a37c51'
+          test "$(git rev-parse 'HEAD^{tree}')" = '2c8e21c720c309b0f90a25243d6c4e8c70b9dffa'
+          git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
+          git show "$GITHUB_SHA:ZJNU-Assistant-2.6.0-Source.zip" > "$RUNNER_TEMP/source.zip"
+          printf '%s  %s\n' '2733cfc12b405dc90862ef74a0055773f77a925e3cb1140b56cf225b44d991a2' "$RUNNER_TEMP/source.zip" | sha256sum -c -
+          python3 -m zipfile -e "$RUNNER_TEMP/source.zip" "$RUNNER_TEMP/source"
+          git rm -- 'jwxt/web/static/assets/html-BBEM89De.js'
+          git rm -- 'jwxt/web/static/assets/index-D3YN8zLp.css'
+          git rm -- 'jwxt/web/static/assets/index-DIq8NO_H.js'
+          git rm -- 'jwxt/web/static/assets/jsonMode-Dhegq0ZO.js'
+          git rm -- 'jwxt/web/static/assets/pdf--G0qFCkd.js'
+          cp -a "$RUNNER_TEMP/source/zhengfang-course-selector/." ./
+          git -c core.autocrlf=false add -f -- .
+          test "$(git ls-files | wc -l)" -eq 228
+          test "$(git write-tree)" = '00d6e4b299d363161964bedbb21e8e3035b7d410'
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m '发布浙师大综合教务助手 v2.6.0 源码与测试'
+          git push origin HEAD:refs/heads/main
