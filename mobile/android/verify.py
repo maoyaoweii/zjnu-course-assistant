@@ -26,7 +26,10 @@ def offline(event, args):
 def check(apk):
     sys.addaudithook(offline)
     with zipfile.ZipFile(apk) as app:
-        assert b"cn/local/zjnu/assistant/MainActivity;" in app.read("classes.dex")
+        dex = app.read("classes.dex")
+        for name in (b"MainActivity", b"WatchLease", b"WatchService"):
+            assert b"cn/local/zjnu/assistant/" + name + b";" in dex
+        assert b"zjnu-watch-timeout" in dex and b"ZjnuWatch" in dex
         for abi in ("arm64-v8a", "x86_64"):
             assert f"lib/{abi}/libpython3.14.so" in app.namelist()
         cfg = json.loads(app.read("assets/chaquopy/build.json"))
@@ -37,6 +40,10 @@ def check(apk):
             assert ".jwxt_credentials" not in name
         assert "jwxt/web/handbook.py" in code.namelist(), "Handbook service missing"
         assert "jwxt/web/smart_read.py" in code.namelist(), "Smart query service missing"
+        scripts = [name for name in code.namelist()
+                   if name.startswith("jwxt/web/static/assets/") and name.endswith((".js", ".mjs"))]
+        for marker in (b"ZjnuWatch", b"zjnu-watch-timeout"):
+            assert any(marker in code.read(name) for name in scripts), "Missing watch UI. Rebuild with bun run build."
         kernels = list((ROOT / "jwxt/web/static/assets").glob("planner-*.wasm"))
         assert len(kernels) == 1, "Missing or ambiguous WebAssembly planner"
         for source in (ROOT / "jwxt/web/static/assets").iterdir():

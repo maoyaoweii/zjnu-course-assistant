@@ -1,12 +1,19 @@
 package cn.local.zjnu.assistant;
 
+import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.view.Gravity;
 import android.webkit.CookieManager;
 import android.webkit.WebChromeClient;
@@ -40,9 +47,14 @@ import org.json.JSONObject;
 /** A private WebView and a process-local Python session. No data is passed in the launch intent. */
 public final class MainActivity extends Activity {
     private static final int CREATE_FILE = 22;
+    private static final int WATCH_NOTIFICATIONS = 23;
     private static final ExecutorService WORKER = Executors.newSingleThreadExecutor();
     private WebView web;
-    private WebMessagePort exports;
+    private WebMessagePort pagePort;
+    private final WatchLease watch = new WatchLease();
+    private final Handler timer = new Handler(Looper.getMainLooper());
+    private final Runnable checkDeadline = this::checkWatch;
+    private boolean resumed, askedNotifications, awaitingPermission, serviceRequested, warned;
     private interface Export { void save(Uri uri) throws IOException; }
     private Export pending;
     private boolean failed;
@@ -84,6 +96,7 @@ public final class MainActivity extends Activity {
     private void error(String msg) {
         if (isDestroyed() || isFinishing() || failed) return;
         failed = true;
+        closePage();
         new AlertDialog.Builder(this).setTitle("启动遇到问题").setMessage(msg)
             .setPositiveButton("重试", (dialog, which) -> recreate())
             .setNegativeButton("关闭", (dialog, which) -> finish()).setCancelable(false).show();
@@ -109,6 +122,10 @@ public final class MainActivity extends Activity {
                 return uri != null && uri.toString().startsWith(origin + "/");
             }
 
+            @Override public void onPageStarted(WebView view, String url, Bitmap favicon) {
+                closePage();
+            }
+
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
                 return !req.isForMainFrame() || !trusted(req.getUrl());
             }
@@ -128,8 +145,10 @@ public final class MainActivity extends Activity {
             }
 
             @Override public void onPageFinished(WebView view, String url) {
-                if (web != view || failed || !trusted(Uri.parse(url))) return;
-                enableExports(origin, token);
+                String current = view.getUrl();
+                if (web != view || failed || current == null || !trusted(Uri.parse(url))
+                        || !trusted(Uri.parse(current))) return;
+                enablePagePort(origin, token);
                 view.postDelayed(() -> {
                     if (web != view || failed || view.getProgress() != 100) return;
                     view.evaluateJavascript("(function(){var a=document.getElementById('app'); return !!(window.MonacoEnvironment || (a && a.firstElementChild));})()",
@@ -155,16 +174,22 @@ public final class MainActivity extends Activity {
         });
     }
 
-    // Transfer exported blobs via an origin-bound port. Never expose a global JavaScript interface.
-    private void enableExports(String origin, String token) {
-        if (exports != null) exports.close();
+    // Only the local main frame receives this port. Never expose a JavaScript interface to all frames.
+    private void enablePagePort(String origin, String token) {
+        if (pagePort != null) pagePort.close();
         WebMessagePort[] channel = web.createWebMessageChannel();
-        exports = channel[0];
-        exports.setWebMessageCallback(new WebMessagePort.WebMessageCallback() {
+        pagePort = channel[0];
+        pagePort.setWebMessageCallback(new WebMessagePort.WebMessageCallback() {
             @Override public void onMessage(WebMessagePort port, WebMessage message) {
-                if (port != exports || isDestroyed() || isFinishing() || pending != null) return;
+                if (port != pagePort || isDestroyed() || isFinishing() || failed) return;
+                String command = message.getData();
+                if ("watch:on".equals(command) || "watch:off".equals(command)) {
+                    setWatchActive("watch:on".equals(command));
+                    return;
+                }
+                if (pending != null) return;
                 try {
-                    JSONObject file = new JSONObject(message.getData());
+                    JSONObject file = new JSONObject(command);
                     String name = file.getString("name");
                     if (!name.matches("[^/\\\\\\p{Cntrl}]{1,110}\\.(json|csv|pdf)")) throw new IllegalArgumentException();
                     String type;
@@ -194,10 +219,17 @@ public final class MainActivity extends Activity {
             }
         });
         web.evaluateJavascript("(() => {"
+            + " if (window !== window.top || location.origin !== '" + origin + "') return;"
             + " window.addEventListener('message', function bind(event) {"
             + " if (event.data !== 'zjnu-export' || !event.ports.length) return;"
             + " window.removeEventListener('message', bind);"
             + " const port = event.ports[0];"
+            + " port.onmessage = e => { if (e.data === 'watch:expired')"
+            + " window.dispatchEvent(new Event('zjnu-watch-timeout')); };"
+            + " window.ZjnuWatch = Object.freeze({setActive(active) {"
+            + " if (typeof active === 'boolean') port.postMessage(active ? 'watch:on' : 'watch:off');"
+            + " }});"
+            + " window.dispatchEvent(new Event('zjnu-watch-ready'));"
             + " if (window.__exportClick) document.removeEventListener('click',window.__exportClick,true);"
             + " window.__exportClick = e => {"
             + " const a=e.target.closest('a[download]');"
@@ -211,9 +243,105 @@ public final class MainActivity extends Activity {
             + " }).catch(()=>alert('导出失败，请稍后重试。')); };"
             + " document.addEventListener('click',window.__exportClick,true); }); })()",
             result -> {
-                if (web != null && channel[0] == exports)
+                if (web != null && channel[0] == pagePort)
                     web.postWebMessage(new WebMessage("zjnu-export", new WebMessagePort[]{channel[1]}), Uri.parse(origin));
             });
+    }
+
+    private void setWatchActive(boolean active) {
+        if (!active) {
+            watch.reset();
+            releaseWatch();
+            return;
+        }
+        boolean starting = !watch.active();
+        if (!watch.heartbeat(SystemClock.elapsedRealtime())) {
+            checkWatch();
+            return;
+        }
+        checkWatch();
+        if (starting) {
+            web.setKeepScreenOn(true);
+            updateService();
+        }
+    }
+
+    private void checkWatch() {
+        timer.removeCallbacks(checkDeadline);
+        if (!watch.active()) return;
+        long now = SystemClock.elapsedRealtime();
+        if (watch.expire(now)) {
+            releaseWatch();
+            if (pagePort != null) pagePort.postMessage(new WebMessage("watch:expired"));
+            toast("智能补选监控已中断，请返回应用核对结果后重新启动。");
+        } else {
+            timer.postDelayed(checkDeadline, watch.remaining(now));
+        }
+    }
+
+    private void updateService() {
+        if (!resumed || !watch.active() || awaitingPermission) return;
+        if (Build.VERSION.SDK_INT >= 33 && !askedNotifications &&
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            askedNotifications = awaitingPermission = true;
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, WATCH_NOTIFICATIONS);
+            return;
+        }
+        try {
+            if (WatchService.notificationsEnabled(this)) {
+                if (!serviceRequested) {
+                    Intent intent = new Intent(this, WatchService.class);
+                    if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent);
+                    else startService(intent);
+                    serviceRequested = true;
+                }
+                return;
+            }
+        } catch (IllegalStateException | SecurityException e) {
+            // The platform may reject a start while the activity is leaving the foreground.
+        }
+        stopWatchService();
+        if (!warned) toast(WatchService.FOREGROUND_ONLY);
+        warned = true;
+    }
+
+    private void stopWatchService() {
+        if (serviceRequested) stopService(new Intent(this, WatchService.class));
+        serviceRequested = false;
+    }
+
+    private void releaseWatch() {
+        timer.removeCallbacks(checkDeadline);
+        if (web != null) web.setKeepScreenOn(false);
+        stopWatchService();
+        warned = false;
+    }
+
+    private void closePage() {
+        if (pagePort != null) { pagePort.close(); pagePort = null; }
+        setWatchActive(false);
+    }
+
+    @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(request, permissions, results);
+        if (request == WATCH_NOTIFICATIONS) {
+            awaitingPermission = false;
+            checkWatch();
+            updateService();
+        }
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        resumed = true;
+        // Handler delays exclude deep sleep. Re-check before accepting a resumed watch.
+        checkWatch();
+        updateService();
+    }
+
+    @Override protected void onPause() {
+        resumed = false;
+        super.onPause();
     }
 
     private OutputStream destination(Uri uri) throws IOException {
@@ -293,7 +421,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
-        if (exports != null) { exports.close(); exports = null; }
+        closePage();
         if (web != null) {
             web.stopLoading();
             web.setWebChromeClient(null);

@@ -3,9 +3,9 @@ using System.Reflection;
 [assembly: AssemblyTitle(Product.Name)]
 [assembly: AssemblyProduct(Product.Name)]
 [assembly: AssemblyDescription("第三方教务工具 · Windows 桌面版")]
-[assembly: AssemblyVersion("2.6.0.0")]
-[assembly: AssemblyFileVersion("2.6.0.0")]
-[assembly: AssemblyInformationalVersion("2.6.0")]
+[assembly: AssemblyVersion("2.7.0.0")]
+[assembly: AssemblyFileVersion("2.7.0.0")]
+[assembly: AssemblyInformationalVersion("2.7.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
 internal static class Product

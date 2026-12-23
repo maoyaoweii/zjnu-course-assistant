@@ -17,17 +17,19 @@ const list = value => Array.isArray(value) ? value : [];
 const restricted = /禁选|限选|仅限|只限|仅面向|只面向|仅供|禁止|不得选|勿选|不允许|不可选|不能选|限制选课|选课限制|选课条件/;
 const audience = /(?:限|面向|指定|招收|针对|仅对|只对).*(?:专业|学院|校区|年级|学生|本科生|师范生|[男女]生|[0-9]级)|(?:专业|学院|校区|年级|性别)(?:限制|要求|限定)/;
 const prerequisite = /(?:必须|须|需)具备|要求有|(?:须|需|要求|必备).*基础|有.*基础者|先修课/;
-export function artRestriction(item) {
+export function selectionRestriction(item) {
   const notes = [item?.remark, item?.remarks, item?.xkbz, item?.targetAudience].filter(Boolean);
-  if (!notes.length || !isListedArt(item)) return "";
+  if (!notes.length) return "";
   const clauses = notes.map(identity).join(";").split(/[;,。!]/);
   for (const clause of clauses) {
     const note = clause.replace(/不限制?|无(?:专业|学院|校区|年级|性别|选课)?限制|面向全校(?:本科)?(?:学生|师生)|无[须需]具备/g, "");
     if (restricted.test(note) || audience.test(note) || prerequisite.test(note))
-      return "艺术素养课有禁限选、面向对象或基础要求，请手动核对";
+      return (isListedArt(item) ? "艺术素养课" : "课程") + "有禁限选、面向对象或基础要求，请手动核对";
   }
   return "";
 }
+
+export const artRestriction = item => isListedArt(item) ? selectionRestriction(item) : "";
 
 function identities() {
   const codes = new Set(), names = new Set();
@@ -179,9 +181,9 @@ export function matchNeed(course, needs, mode, groupId = "", kinds = []) {
   const kind = artKind(course);
   const knownArt = kind === "appreciation" || kind === "other";
   if ((knownArt || mode === "art" || mode === "arts") && !general) return reject("仅匹配通识选修课中的艺术素养课");
-  const restriction = artRestriction(course);
+  const restriction = selectionRestriction(course);
   if (restriction) return reject(restriction);
-  if (mode === "custom") return accept();
+  if (mode === "custom" || mode === "slot") return accept();
   if (mode === "art" || mode === "arts") {
     if (!knownArt) return reject("选课手册未确认该课号属于艺术素养");
     if (mode === "art" && kind !== "appreciation") return reject("艺术素养课中仅包含鉴赏、欣赏和赏析");

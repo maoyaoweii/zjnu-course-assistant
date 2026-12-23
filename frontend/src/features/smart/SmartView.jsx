@@ -15,6 +15,9 @@ import { modes, defaults, artMode, checked, signature } from "./engine.js";
 import { useSmart, timeLabel } from "./useSmart.js";
 import { PickFilters, PickPanel } from "./PickPanel.jsx";
 import { daySummary } from "./picking.js";
+import { SlotBoard } from "./SlotBoard.jsx";
+import { slotSummary, isOnlineClass, matchesTimeSlots } from "./slots.js";
+import { clientType, signalWatch, watchHint } from "./watch.js";
 import "./smart.css";
 
 const dayNames = ["一","二","三","四","五","六","日"];
@@ -29,7 +32,7 @@ function ToggleSet({items, value, change, prefix}) {
       onClick={() => change(value.includes(i+1) ? value.filter(n=>n!==i+1) : [...value,i+1])}>{item}</button>)}</div>;
 }
 
-function SmartFilters({ sm, categories }) {
+function SmartFilters({ sm, categories, showBoard }) {
   const { form: f, change, busy } = sm;
   const field = key => ({value:f[key], onChange: e => change({[key]: e.target.value})});
   return <div className="sm-panel sm-filters">
@@ -39,8 +42,14 @@ function SmartFilters({ sm, categories }) {
       <PickFilters sm={sm}/>
       <div className="sm-line"><strong>需要哪些课</strong></div>
       <div className="sm-modes">{Object.entries(modes).map(([key,label])=>
-        <button type="button" key={key} aria-pressed={key === f.mode}
-          onClick={() => change({ mode:key, kinds:[], audience:"", query:"", category:"", groupId:"", strategy:key === "custom" ? "all":"needed" })}>{label}</button>)}</div>
+        <button type="button" key={key} aria-pressed={key === f.mode} className={key==="slot"?"sm-slot-mode":""}
+          onClick={() => {
+            if (key==="slot") {
+              if (f.mode!=="slot") change({mode:key, kinds:[], groupId:"", strategy:"all", manual:true, maxCourses:f.maxCourses||"1"});
+              showBoard();
+            } else change({ mode:key, kinds:[], audience:"", query:"", category:"", groupId:"", strategy:key === "custom" ? "all":"needed" });
+          }}>{label}</button>)}</div>
+      {f.mode==="slot" && <p>默认勾选教学班，最多新增 1 门。可搭配下方条件，或切换到自动匹配。</p>}
       {artMode(f.mode) && <p>按 2026–2027 学年第二学期手册核对艺术素养课号。{f.mode === "art" ? "只匹配鉴赏、欣赏和赏析类课名。" : "包括艺术实践课。"}</p>}
       {f.mode === "plan" && <NeedFilters sm={sm} />}
       {!artMode(f.mode) && <label>选课大类<select {...field("category")}><option value="">全部大类</option>
@@ -48,7 +57,7 @@ function SmartFilters({ sm, categories }) {
       <label>{f.mode === "custom" ? "课名或课号（必填）" : "限定课名或课号"}<input {...field("query")} placeholder="例如 影视，戏剧，钢琴" /></label>
       <label>排除课程、教师、班号或地点<input {...field("exclude")} placeholder="多个词用逗号分隔" /></label>
       <label>优先教师<input {...field("preferredTeacher")} placeholder="可选，同等条件下优先" /></label>
-      {f.mode !== "custom" && <div className="sm-strategy">
+      {f.mode !== "custom" && f.mode !== "slot" && <div className="sm-strategy">
         <div className="sm-modes">
           <button aria-pressed={f.strategy==="needed"} onClick={()=>change({strategy:"needed"})}>按需补足</button>
           <button aria-pressed={f.strategy==="all"} onClick={()=>change({strategy:"all"})}>全部符合</button>
@@ -71,7 +80,7 @@ function SmartFilters({ sm, categories }) {
       </details>
     </fieldset>
     {!!sm.removed.length && <p>已排除 {sm.removed.length} 个班。重置或切换筛选方式会清空排除记录。</p>}
-    {!busy && <button className="sm-main sm-full" onClick={() => sm.run("scan")}><Search />{sm.scan ? "重新筛选" : f.manual ? "查找教学班" : f.mode === "plan" ? "自动筛选所需课程" : "开始筛选"}</button>}
+      {!busy && <button className="sm-main sm-full" onClick={() => f.mode==="slot" && !f.timeSlots.length ? showBoard() : sm.run("scan")}><Search />{f.mode==="slot"&&!f.timeSlots.length?"选择课表时段":sm.scan ? "重新筛选" : f.manual ? "查找教学班" : f.mode === "plan" ? "自动筛选所需课程" : "开始筛选"}</button>}
   </div>;
 }
 
@@ -81,6 +90,7 @@ function Row({item:c, reason, action, badge}) {
     <div className="sm-info">
       <div className="sm-tags">{badge && <span className={badge === "暂拟" ? "sm-good" : ""}>{badge}</span>}<strong>{c.courseName}</strong>{c.classNo && <small>{c.classNo} 班</small>}
         {Number.isFinite(c.creditValue) && <span>{c.creditValue} 学分</span>}
+        {c.classNo && isOnlineClass(c) && <span className="sm-good">网课</span>}
         {!reason && available > 0 && Number.isFinite(available) && <span className="sm-good">余 {available} 位</span>}
       </div>
       <p>{[c.teacherName, c.sksj, c.location].filter(Boolean).join("　")}</p>
@@ -119,6 +129,8 @@ function Results({ sm, stale, ask }) {
   const skipped = [...plan.skipped,...scan.ignored];
   const relevant = scan.needs.groups.filter(g => artMode(f.mode) && g.art);
   const out = scan.table.currentCredit >= scan.table.maxCredit;
+  const inScope = (f.timeSlots.length || f.onlineOnly) ? new Set(scan.sections.filter(c=>
+    matchesTimeSlots(c,f) && (!f.onlineOnly || isOnlineClass(c))).map(c=>c.kchId)).size : scan.matched;
   return <>
     {!!f.category && !artMode(f.mode) && <div className="sm-line sm-scope">
       <span>当前仅查 {scan.stats.sources[0]?.name || "指定大类"}</span>
@@ -126,7 +138,7 @@ function Results({ sm, stale, ask }) {
     </div>}
     {scan.partial ? <PartialResults key={scan.when} sm={sm} stale={stale} Row={Row}/> : <>
     <div className="sm-stats">
-      <div><small>匹配课程</small><strong>{scan.matched} <i>门</i></strong></div>
+      <div><small>匹配课程</small><strong>{inScope} <i>门</i></strong></div>
       <div><small>本次拟选</small><strong>{plan.chosen.length} <i>门</i></strong></div>
       <div><small>拟新增</small><strong>{plan.credits} <i>学分</i></strong></div>
       <div><small>选后学分</small><strong>{Number((scan.table.currentCredit + plan.credits).toFixed(5))}<i> / {scan.table.maxCredit}</i></strong></div>
@@ -173,6 +185,7 @@ function ConfirmSelection({ sm, kind, close, stale, categories }) {
       <DialogPanel>
         <div className="sm-confirm">
           <p>{f.manual ? "手动选班" : "自动匹配"} · {daySummary(f)}</p>
+          {(f.timeSlots.length>0 || f.onlineOnly) && <p className="sm-good">{slotSummary(f)||"不限时段"}{f.onlineOnly && " · 仅网课"}{f.timeSlots.length>0 && "　任一所选时段匹配即可，其他上课节次也会核对冲突。"}</p>}
           {watch && f.manual && <p>立即提交 {plan.chosen.length} 个班。与已选课冲突、同课其他班或达到上限的班会跳过。</p>}
           <strong>{modes[f.mode]} · {chooseLabel(f)} · {limits || "以本轮学分上限为限"}</strong>
           {f.mode === "plan" && <p>{kindSummary(f.kinds)}
@@ -184,7 +197,8 @@ function ConfirmSelection({ sm, kind, close, stale, categories }) {
           {watch && !f.manual && !!sm.removed.length && <p>已手动排除 {sm.removed.length} 个班，后续查询仍跳过这些班。</p>}
           {!plan.chosen.length && <p>目前没有符合条件的教学班，开启后将等待空位。</p>}
           {plan.unknownTimeCount>0 && <p className="sm-warn">已有 {plan.unknownTimeCount} 门课的时间不完整，仍有冲突可能。</p>}
-          <p>退选受学校规则限制。遇到课表变更、结果不明或待筛选，剩余提交会停止。{watch && "请保持应用联网和页面打开，勿与其他补选任务并行。关闭或刷新页面将停止任务。"}</p>
+          <p>退选受学校规则限制。遇到课表变更、结果不明或待筛选，剩余提交会停止。{watch && watchHint(clientType())}</p>
+          {watch && <p>启动后自动保持监控。临时断网会延迟重查，不会重发结果不明的申请。请勿与其他补选任务并行。</p>}
           {stale && <p className="sm-warn">课表已更新，请重新筛选。</p>}
         </div>
       </DialogPanel>
@@ -200,6 +214,21 @@ export function SmartView() {
   const app = useAppContext();
   const snap = useSnapshot(state);
   const panel = useRef(null);
+  const board = useRef(null);
+  const [open,setOpen] = useState(false);
+  function showBoard() {
+    setOpen(true);
+    requestAnimationFrame(()=>board.current?.scrollIntoView({block:"start"}));
+  }
+  useEffect(()=>{
+    const request = state.slotRequest;
+    if (!request || state.activeTab!=="smart") return;
+    state.slotRequest=null;
+    if (request.session!==state.bootstrap?.smartSession || sm.busy) return;
+    setOpen(!request.slots.length);
+    sm.searchSlots(request.slots.map(([d,p])=>[d,p]),request.onlineOnly,true);
+    if (!request.slots.length) showBoard();
+  },[snap.slotRequest,snap.activeTab]);
   useEffect(() => {
     if (!(sm.scan || sm.error || sm.busy) || !panel.current || !panel.current.getClientRects().length) return;
     const top = panel.current.getBoundingClientRect().top;
@@ -221,10 +250,21 @@ export function SmartView() {
         <button className="sm-outline" onClick={()=>app.tree.switchTab("timetable")}>本轮已选 {snap.timetable.currentCredit} / {snap.timetable.maxCredit} 学分 <ArrowUpRight/></button>
       </header>
       <div className="sm-grid">
-        <SmartFilters sm={sm} categories={snap.categories} />
-        <div ref={panel} className="sm-stack">
+        <SmartFilters sm={sm} categories={snap.categories} showBoard={showBoard} />
+        <div className="sm-stack">
+          <div ref={board} className={open?"sb-open":""}>
+            <SlotBoard sm={sm} entries={snap.timetable.entries} open={open} setOpen={setOpen}/>
+          </div>
+          <div ref={panel} className="sm-stack">
           {snap.timetableNeedsRefresh && <div className="sm-panel sm-line"><p className="sm-warn">请核对上一次提交的结果</p><button className="sm-outline" disabled={sm.busy||snap.timetableLoading} onClick={()=>app.tree.refreshTimetable().catch(app.showError)}><RefreshCw/>刷新本轮已选</button></div>}
           <Feedback sm={sm}/>
+          {sm.phase==="watch" && <div className="sm-panel" role="status">
+            <h2><Timer/>自动补选保活中</h2>
+            <p>{slotSummary(sm.form)} {sm.form.onlineOnly && "仅网课"} {sm.form.manual ? "只盯已勾选的教学班" : "按确认的条件自动匹配"}</p>
+            <div className="sm-guard-actions"><small>{watchHint(clientType())}</small>
+              {clientType()==="windows" && <button className="sm-outline" onClick={()=>signalWatch("hide")}>收起到托盘</button>}
+            </div>
+          </div>}
           <div className="sm-panel">
             <div className="sm-line"><h2><ListChecks/>补选方案</h2>
               {sm.scan && <small><Clock3/>{timeLabel(sm.scan.when)} 查询</small>}
@@ -250,6 +290,7 @@ export function SmartView() {
               </div>;
             })}
           </div>}
+          </div>
         </div>
       </div>
       <ConfirmSelection sm={sm} kind={confirm} stale={stale} categories={snap.categories} close={()=>setConfirm(null)} />

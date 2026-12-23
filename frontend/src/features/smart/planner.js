@@ -1,5 +1,7 @@
 import { maxJieci, maxWeek } from "../../shared/constants.js";
 import { rustSearch } from "./plannerKernel.js";
+import { isOnlineClass, matchesTimeSlots, validateSlots } from "./slots.js";
+import { selectionRestriction } from "./needs.js";
 
 const trim = value => String(value ?? "").trim();
 // Operations rotate across reads. Manual exclusions follow the same course
@@ -17,7 +19,8 @@ function units(value) {
   return Number.isSafeInteger(scaled) && amount >= 0 && Math.abs(scaled / 1e6 - amount) < 1e-9 ? scaled : NaN;
 }
 
-export function timeFilterIssue({ allowedDays = [], blockedDays = [], blockedPeriods = [], preferredDay = 0 }) {
+export function timeFilterIssue(filters) {
+  const { allowedDays = [], blockedDays = [], blockedPeriods = [], preferredDay = 0 } = filters;
   const valid = (items, max) => Array.isArray(items) &&
     items.every(n => Number.isInteger(n) && n >= 1 && n <= max);
   if (!valid(allowedDays, 7) || !valid(blockedDays, 7)) return "星期请从周一到周日中选择。";
@@ -28,7 +31,7 @@ export function timeFilterIssue({ allowedDays = [], blockedDays = [], blockedPer
     return "优先星期必须在允许范围内，且不能是已避开的星期。";
   if (allowedDays.length && allowedDays.every(day => blockedDays.includes(day)))
     return "允许的星期已全部避开，请调整上课日。";
-  return "";
+  return validateSlots(filters);
 }
 
 function timeOf(row) {
@@ -236,6 +239,10 @@ function evaluate(sections, timetable, options) {
     if (excluded.has(submit) || excluded.has(exclusionKey(section))) return skip("已手动排除");
     const ids = identities(section);
     if (intersects(ids, table.ids)) return skip("同课或同名课程已选或待筛选");
+    const restriction = selectionRestriction(section);
+    if (restriction) return skip(restriction);
+    if (options.onlineOnly && !isOnlineClass(section)) return skip("未确认是网课");
+    if (options.timeSlots?.length && !matchesTimeSlots(section, options)) return skip("未命中所选课表时段");
     const cost = units(section.creditValue ?? section.creditText);
     if (!Number.isFinite(cost)) return skip("学分待确认");
     const capacity = numeric(section.capacity), selected = numeric(section.selectedCount);

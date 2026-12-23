@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Net;
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -13,6 +14,8 @@ using Microsoft.Web.WebView2.WinForms;
 internal sealed class Service : IDisposable
 {
     private readonly Process child = new Process();
+    private bool disposed;
+    public bool HasExited { get { return disposed || child.HasExited; } }
     public Uri Origin { get; private set; }
     public string Token { get; private set; }
     public const string CookieName = "ZJNU_DESKTOP";
@@ -50,6 +53,8 @@ internal sealed class Service : IDisposable
 
     public void Dispose()
     {
+        if (disposed) return;
+        disposed = true;
         try
         {
             if (!child.HasExited)
@@ -143,11 +148,23 @@ internal sealed class AcademicWindow : Form
 {
     private readonly Service service;
     private readonly WebView2 view = new WebView2();
+    private readonly Label startup = new Label();
+    private readonly Label warningBar = new Label();
+    private readonly NotifyIcon tray = new NotifyIcon();
+    private readonly ContextMenuStrip menu = new ContextMenuStrip();
+    private readonly ToolStripMenuItem trayStatus = new ToolStripMenuItem { Enabled = false };
+    private readonly Timer monitor = new Timer { Interval = 2000 };
+    private readonly Stopwatch clock = Stopwatch.StartNew();
+    private readonly WatchState watch = new WatchState();
+    public bool RestartRequested { get; private set; }
+    private bool browserExited;
+    private bool smartInProgress;
     private bool ready;
     private bool checkingExit;
     private bool exitConfirmed;
     private readonly HashSet<CoreWebView2DownloadOperation> downloads =
         new HashSet<CoreWebView2DownloadOperation>();
+    private bool InBackground { get { return !Visible || WindowState == FormWindowState.Minimized; } }
 
     public AcademicWindow(Service service)
     {
@@ -157,18 +174,44 @@ internal sealed class AcademicWindow : Form
         StartPosition = FormStartPosition.CenterScreen;
         AutoScaleMode = AutoScaleMode.Dpi;
         BackColor = Color.FromArgb(245, 249, 250);
-        var status = new Label
-        {
-            Text = "正在启动" + Product.Name + "…", Dock = DockStyle.Fill,
-            TextAlign = ContentAlignment.MiddleCenter,
-            ForeColor = Color.FromArgb(19, 93, 99),
-            Font = new Font("Microsoft YaHei UI", 13)
-        };
-        Controls.Add(status);
+        startup.Text = "正在启动" + Product.Name + "…";
+        startup.Dock = DockStyle.Fill;
+        startup.TextAlign = ContentAlignment.MiddleCenter;
+        startup.ForeColor = Color.FromArgb(19, 93, 99);
+        startup.Font = new Font("Microsoft YaHei UI", 13);
+        Controls.Add(startup);
+        warningBar.Text = "已超过 45 秒未收到补选页面响应。请检查运行状态，并核对已选课表，避免重复提交。";
+        warningBar.Dock = DockStyle.Top;
+        warningBar.TextAlign = ContentAlignment.MiddleCenter;
+        warningBar.BackColor = Color.FromArgb(255, 243, 213);
+        warningBar.ForeColor = Color.FromArgb(114, 61, 0);
+        warningBar.Height = 44;
+        warningBar.Visible = false;
+        Controls.Add(warningBar);
         view.Dock = DockStyle.Fill;
         Controls.Add(view);
+        menu.Items.Add(trayStatus);
+        menu.Items.Add("打开助手", null, (s, e) => RestoreWindow());
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("退出助手…", null, async (s, e) => await RequestExit(true));
+        tray.Icon = Icon;
+        tray.ContextMenuStrip = menu;
+        tray.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) RestoreWindow(); };
+        tray.BalloonTipClicked += (s, e) => RestoreWindow();
+        monitor.Tick += MonitorStatus;
+        Resize += (s, e) =>
+        {
+            if (ready && !InBackground && !watch.Running) tray.Visible = false;
+        };
         Shown += Initialize;
         FormClosing += CheckForWork;
+        FormClosed += (s, e) =>
+        {
+            ready = false;
+            monitor.Dispose();
+            tray.Dispose();
+            menu.Dispose();
+        };
     }
 
     protected override void OnLoad(EventArgs e)
@@ -185,29 +228,176 @@ internal sealed class AcademicWindow : Form
             WindowState = FormWindowState.Maximized;
     }
 
+    private void RestoreWindow()
+    {
+        if (!Visible) Show();
+        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+        Activate();
+        if (!ready) return;
+        view.Focus();
+        tray.Visible = watch.Running;
+    }
+
+    private void HideToTray()
+    {
+        if (!ready || !Visible || !watch.CanHide || checkingExit) return;
+        tray.Visible = true;
+        Hide();
+        Notify("自动补选仍在运行。单击托盘图标打开助手，右键可退出。请保持电脑唤醒。");
+    }
+
+    private void Notify(string message, ToolTipIcon icon = ToolTipIcon.Info)
+    {
+        if (tray.Visible && InBackground)
+            tray.ShowBalloonTip(6000, Product.Name, message, icon);
+    }
+
+    private void RefreshStatus()
+    {
+        Text = watch.Running ? Product.Name + " · " + watch.Status : Product.Name;
+        trayStatus.Text = watch.Status;
+        tray.Text = Product.Name + " · " + watch.Status;
+        // A finished job must still be reachable until the hidden window is restored.
+        tray.Visible = watch.Running || InBackground;
+        warningBar.Visible = watch.Stale;
+    }
+
+    private void WatchMessage(object sender, CoreWebView2WebMessageReceivedEventArgs e)
+    {
+        if (!ready || service.HasExited || browserExited || exitConfirmed) return;
+        WatchState.Action action;
+        try
+        {
+            var home = service.Origin.AbsoluteUri;
+            var browser = view.CoreWebView2;
+            if (!WatchState.IsHome(home, browser.Source) || !WatchState.IsHome(home, e.Source)) return;
+            string message = e.TryGetWebMessageAsString();
+            Action<string> reply = browser.PostWebMessageAsString;
+            action = watch.Receive(home, e.Source, message, clock.ElapsedMilliseconds,
+                                   checkingExit ? null : reply);
+        }
+        catch (ArgumentException) { return; } // Not a string.
+        catch (InvalidOperationException) { browserExited = true; return; }
+        catch (COMException) { browserExited = true; return; }
+        if (action == WatchState.Action.None) return;
+        if (action == WatchState.Action.RecoveryFailed) { browserExited = true; return; }
+        RefreshStatus();
+        switch (action)
+        {
+            case WatchState.Action.Hide: HideToTray(); break;
+            case WatchState.Action.Confirmed: Notify("已核对选中记录。打开助手查看详情。"); break;
+            case WatchState.Action.Attention: Notify("请打开助手核对补选状态，避免重复提交。", ToolTipIcon.Warning); break;
+            case WatchState.Action.Ended: Notify(watch.Status + "。打开助手查看记录。"); break;
+        }
+    }
+
+    private void BrowserFailed(object sender, CoreWebView2ProcessFailedEventArgs e)
+    {
+        if (!ready || browserExited || exitConfirmed) return;
+        if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited)
+        {
+            browserExited = true;
+            return;
+        }
+        if (e.ProcessFailedKind != CoreWebView2ProcessFailedKind.RenderProcessExited) return;
+        if (checkingExit || service.HasExited || !watch.TryRecover(clock.ElapsedMilliseconds))
+        {
+            browserExited = true;
+            return;
+        }
+        // Reload outside the callback. Do not create a new service or sign in.
+        BeginInvoke(new Action(() =>
+        {
+            if (!ready || browserExited || service.HasExited || exitConfirmed) return;
+            if (checkingExit || !watch.Recovering) { browserExited = true; return; }
+            RefreshStatus();
+            Notify("补选页面已中断，正在重新加载并核对任务。", ToolTipIcon.Warning);
+            try { view.CoreWebView2.Reload(); }
+            catch (InvalidOperationException) { browserExited = true; }
+            catch (COMException) { browserExited = true; }
+        }));
+    }
+
+    private void MonitorStatus(object sender, EventArgs e)
+    {
+        if (!ready || checkingExit) return;
+        if (service.HasExited || browserExited)
+        {
+            ServiceLost(service.HasExited ? "本机服务已意外停止。" : "助手页面已意外关闭。");
+            return;
+        }
+        bool recovering = watch.Recovering;
+        if (watch.CheckTimeout(clock.ElapsedMilliseconds))
+        {
+            if (recovering)
+            {
+                ServiceLost("补选页面未能及时恢复。");
+                return;
+            }
+            RefreshStatus();
+            Notify(warningBar.Text, ToolTipIcon.Warning);
+        }
+    }
+
+    private void ServiceLost(string reason)
+    {
+        if (IsDisposed || !ready) return;
+        ready = false;
+        monitor.Stop();
+        tray.Visible = false;
+        warningBar.Visible = false;
+        Text = Product.Name;
+        startup.Text = reason;
+        view.Dispose();
+        service.Dispose();
+        RestoreWindow();
+        RestartRequested = MessageBox.Show(this, reason +
+            "\n本次登录和本机任务已结束。已发出的申请可能已生效，请先核对已选课表，避免重复提交。" +
+            "\n\n是否重新启动助手？需要重新登录，任务不会自动恢复。选择“否”将退出。",
+            Product.Name, MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+            MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+        Close();
+    }
+
     private async void CheckForWork(object sender, FormClosingEventArgs e)
     {
         if (!ready || exitConfirmed || e.CloseReason != CloseReason.UserClosing) return;
         e.Cancel = true;
-        if (checkingExit) return;
+        if (watch.CanHide) HideToTray();
+        else await RequestExit(false);
+    }
+
+    private async Task RequestExit(bool fromTray)
+    {
+        if (!ready || checkingExit) return;
         checkingExit = true;
+        if (fromTray) RestoreWindow();
         view.Enabled = false;
         // Let the initial close event finish, then query local state off the UI thread.
         await Task.Yield();
         string status = await Task.Run(() => service.CloseStatus());
-        if (IsDisposed) return;
-        string warning = null;
-        if (view.CoreWebView2 != null && (view.CoreWebView2.DocumentTitle ?? "").StartsWith("智能补选运行中", StringComparison.Ordinal))
-            warning = "智能补选仍在运行。退出会停止后续检查，已提交的课程不会自动退选。";
+        if (IsDisposed || !ready) return;
+        if (!fromTray && watch.CanHide)
+        {
+            checkingExit = false;
+            view.Enabled = true;
+            HideToTray();
+            return;
+        }
+        string warning = "";
+        if (watch.Stale) warning = "补选页面未响应。请重新登录后核对已选课表，避免重复提交。\n";
+        else if (watch.Running || smartInProgress)
+            warning = "智能补选仍在运行。退出会停止后续检查，已提交的课程不会自动退选。\n";
         switch (status)
         {
             case "\"idle\"": break;
-            case "\"tasks\"": warning = "还有等待中或运行中的选课任务，退出后任务将停止。"; break;
-            case "\"busy\"": warning = "教务操作仍在进行中。退出会中断处理，已经提交的操作不会撤销。"; break;
-            default: warning = "暂时无法确认任务状态。退出后本机任务将停止。"; break;
+            case "\"tasks\"": warning += "还有等待中或运行中的选课任务，退出后任务将停止。"; break;
+            case "\"busy\"": warning += "教务操作仍在进行中。退出会中断处理，已经提交的操作不会撤销。"; break;
+            default: warning += "暂时无法确认任务状态。退出后本机任务将停止。"; break;
         }
         if (downloads.Count != 0) warning = "文件尚未保存完成，退出可能导致导出中断。\n" + warning;
-        exitConfirmed = warning == null || MessageBox.Show(this, warning.TrimEnd() +
+        if (fromTray && warning == "") warning = "退出后需要重新登录。";
+        exitConfirmed = warning == "" || MessageBox.Show(this, warning.TrimEnd() +
             "\n\n确定退出吗？", Product.Name, MessageBoxButtons.YesNo,
             MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
         checkingExit = false;
@@ -225,8 +415,14 @@ internal sealed class AcademicWindow : Form
         {
             await service.Start(false);
             if (IsDisposed) return;
-            string profile = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "profile");
-            var environment = await CoreWebView2Environment.CreateAsync(null, profile);
+            string profile = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "profile-" + Guid.NewGuid().ToString("N"));
+            // Keep hidden-page checks and their heartbeat on the normal timer cadence.
+            // The browser may still suspend under OS pressure. MonitorStatus reports this.
+            var settings = new CoreWebView2EnvironmentOptions
+            {
+                AdditionalBrowserArguments = "--disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows"
+            };
+            var environment = await CoreWebView2Environment.CreateAsync(null, profile, settings);
             if (IsDisposed) return;
             var options = environment.CreateCoreWebView2ControllerOptions();
             options.IsInPrivateModeEnabled = true;
@@ -238,15 +434,37 @@ internal sealed class AcademicWindow : Form
             browser.Settings.AreDevToolsEnabled = false;
             browser.Settings.IsStatusBarEnabled = false;
             browser.Settings.AreHostObjectsAllowed = false;
-            browser.Settings.IsWebMessageEnabled = false;
+            browser.Settings.IsWebMessageEnabled = true;
             browser.Settings.IsSwipeNavigationEnabled = false;
             browser.Settings.IsZoomControlEnabled = true;
             browser.NewWindowRequested += (s, e) => e.Handled = true;
             var home = service.Origin.AbsoluteUri;
-            browser.NavigationStarting += (s, e) => e.Cancel =
-                e.Uri != home && !e.Uri.StartsWith(home + "#", StringComparison.Ordinal);
+            browser.NavigationStarting += (s, e) =>
+            {
+                e.Cancel = !WatchState.IsHome(home, e.Uri);
+                if (!e.Cancel)
+                    watch.NavigationStarting(e.NavigationId, !e.IsUserInitiated && !e.IsRedirected);
+            };
             browser.FrameNavigationStarting += (s, e) => e.Cancel =
                 e.Uri != "about:srcdoc" && e.Uri != "about:blank";
+            browser.WebMessageReceived += WatchMessage;
+            browser.ContentLoading += (s, e) =>
+            {
+                // A full reload replaces the script that owned the watch. A
+                // cancelled beforeunload or a hash change never gets this far.
+                if (!ready || !watch.PageReplaced(e.NavigationId, e.IsErrorPage)) return;
+                RefreshStatus();
+                const string stopped = "页面已重新加载，自动补选已停止。请先核对已选课表，避免重复提交。";
+                if (InBackground) Notify(stopped, ToolTipIcon.Warning);
+                else BeginInvoke(new Action(() =>
+                {
+                    if (ready && !checkingExit) MessageBox.Show(this, stopped, Product.Name,
+                        MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }));
+            };
+            browser.DocumentTitleChanged += (s, e) => smartInProgress =
+                (browser.DocumentTitle ?? "").StartsWith("智能补选运行中", StringComparison.Ordinal);
+            browser.ProcessFailed += BrowserFailed;
             browser.DownloadStarting += SaveExport;
             try
             {
@@ -260,7 +478,9 @@ internal sealed class AcademicWindow : Form
             browser.WebResourceRequested += (s, e) =>
             {
                 string url = e.Request.Uri;
-                if (!url.StartsWith(home, StringComparison.Ordinal) &&
+                if (service.HasExited)
+                    e.Response = environment.CreateWebResourceResponse(null, 503, "Unavailable", "");
+                else if (!url.StartsWith(home, StringComparison.Ordinal) &&
                     !url.StartsWith("blob:" + home, StringComparison.Ordinal) &&
                     !url.StartsWith("data:", StringComparison.Ordinal) &&
                     url != "about:srcdoc" && url != "about:blank")
@@ -274,6 +494,7 @@ internal sealed class AcademicWindow : Form
             view.BringToFront();
             browser.Navigate(service.Origin.AbsoluteUri);
             ready = true;
+            monitor.Start();
         }
         catch (Exception error)
         {
@@ -374,9 +595,9 @@ internal static class Program
         bool selfTest = args.Length == 1 && args[0] == "--self-test";
         try
         {
-            using (var service = new Service())
+            if (selfTest)
             {
-                if (selfTest)
+                using (var service = new Service())
                 {
                     Console.WriteLine("WebView2 " + CoreWebView2Environment.GetAvailableBrowserVersionString());
                     service.Start(true).GetAwaiter().GetResult();
@@ -392,12 +613,24 @@ internal static class Program
                     Console.WriteLine("PASS " + service.Origin +
                         " page, WebAssembly, API, grades, timetable, exams, close check, access isolation");
                 }
-                else
+            }
+            else
+            {
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                // Keep the outer launcher alive so it can clean up every temporary
+                // profile. Only a user's choice in the recovery dialog repeats the loop.
+                bool restart;
+                do
                 {
-                    Application.EnableVisualStyles();
-                    Application.SetCompatibleTextRenderingDefault(false);
-                    using (var window = new AcademicWindow(service)) Application.Run(window);
+                    using (var service = new Service())
+                    using (var window = new AcademicWindow(service))
+                    {
+                        Application.Run(window);
+                        restart = window.RestartRequested;
+                    }
                 }
+                while (restart);
             }
             return Environment.ExitCode;
         }

@@ -60,6 +60,7 @@ const createWorkspaceState = () => ({
   timetableLoading: false,
   timetableSubmitting: false,
   smartRunning: false,
+  slotRequest: null,
   activeTab: "term",
   schedule: {
     loaded: false,

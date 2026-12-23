@@ -2,6 +2,8 @@ import { useEffect, useMemo } from "react";
 import { useSnapshot } from "valtio";
 import { useAppContext } from "../../app/app-context.jsx";
 import { state } from "../../app/state.js";
+import { requestSlot } from "../smart/slotSearch.js";
+import { MonitorPlay, Plus, CalendarSearch } from "lucide-react";
 import { maxJieci, maxWeek, weekdayNames, DETAIL_HEIGHT_KEY } from "../../shared/constants.js";
 import { formatWeekRanges, clamp } from "../../shared/utils.js";
 import { cx } from "../../shared/utils.js";
@@ -144,6 +146,7 @@ function TimetableCell({ day, jieci }) {
   const active = snap.selectedCell && snap.selectedCell.day === day && snap.selectedCell.jieci === jieci;
 
   function selectCell() {
+    if (!data.currentWeek.length && requestSlot(state,[[day,jieci]])) return;
     if (active) app.timetable.renderTimetableDetailAll();
     else app.timetable.renderTimetableCellDetail(day, jieci);
   }
@@ -167,6 +170,7 @@ function TimetableCell({ day, jieci }) {
   return (
     <td className={cx({ "active-cell": Boolean(active) })}>
       <button type="button" className="timetable-cell-button" aria-label={`${weekdayNames[day - 1]}第${jieci}节 ${data.currentWeek.map((item) => item.name).join("、") || "本周无课"}`} aria-pressed={Boolean(active)} onClick={selectCell}>
+        {!hasContent && <Plus className="sb-add" aria-hidden="true"/>}
         {hasContent && (
           <div className={cx({ "timetable-cell-dim opacity-45": !data.currentWeek.length })}>
             {showItems.map(renderItem)}
@@ -340,6 +344,13 @@ export function TimetableView() {
           </Popover>
         </div>
       </div>
+      <div className="flex flex-wrap items-center gap-2 border-b border-border px-2 py-1 text-xs text-muted-foreground">
+        <Button variant="outline" size="sm" disabled={snap.timetableLoading || snap.timetableSubmitting} onClick={()=>requestSlot(state,[])}><CalendarSearch/>课表找课</Button>
+        <Button variant="outline" size="sm" disabled={snap.timetableLoading || snap.timetableSubmitting} onClick={()=>requestSlot(state,[[6,0],[7,0]],true)}><MonitorPlay/>周末网课</Button>
+        <span>点本周空格查课，点周六或周日查全天网课</span>
+        {snap.selectedCell && <Button variant="ghost" size="sm" disabled={snap.timetableLoading || snap.timetableSubmitting}
+          onClick={()=>requestSlot(state,[[snap.selectedCell.day,snap.selectedCell.jieci]])}>查该节其他周次</Button>}
+      </div>
       {snap.timetableNeedsRefresh && <div role="alert" className="flex items-center gap-2 px-2 py-1 text-sm text-warning-foreground">
         提交结果待核对
         <Button size="sm" variant="outline" loading={snap.timetableLoading} onClick={() => app.tree.refreshTimetable().catch(app.showError)}>刷新课表</Button>
@@ -349,7 +360,9 @@ export function TimetableView() {
           <thead>
             <tr>
               <th className="w-[36px] min-w-[32px] max-w-[40px]">节次</th>
-              {weekdayNames.map((name) => <th key={name}>{name}</th>)}
+              {weekdayNames.map((name,i) => <th key={name}><button className="sb-day" type="button"
+                aria-label={"查"+name+(i>=5?"全天网课":"全天课程")} disabled={snap.timetableLoading||snap.timetableSubmitting}
+                onClick={()=>requestSlot(state,[[i+1,0]],i>=5)}>{name}{i>=5 && <MonitorPlay/>}</button></th>)}
             </tr>
           </thead>
           <tbody>

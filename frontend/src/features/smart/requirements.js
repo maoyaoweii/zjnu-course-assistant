@@ -42,7 +42,7 @@ export function catalogKind(codes) {
 }
 
 export function relevantGroups(groups, form) {
-  if (form.mode === "custom") return [];
+  if (form.mode === "custom" || form.mode === "slot") return [];
   if (form.mode !== "plan") return groups.filter(g => g.art);
   return groups.filter(g => (!form.groupId || g.id === form.groupId) &&
     (!form.kinds?.length || g.kinds?.some(k => form.kinds.includes(k))));

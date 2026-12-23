@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { CalendarCheck2, CalendarRange, ChevronLeft, ChevronRight, MapPin, SlidersHorizontal, X } from "lucide-react";
 import { maxWeek, weekdayNames } from "../../shared/constants.js";
+import { requestSlot } from "../smart/slotSearch.js";
+import { state } from "../../app/state.js";
+import { Plus } from "lucide-react";
 import { addDays, arrangeWeek, calendarNote, dateKey, monthDay, readMonday, schoolCalendar, schoolDate, validMonday, weekOf } from "./week.js";
 
 function useToday() {
@@ -78,7 +81,7 @@ function DayRibbon({ days, dates, today, day, select }) {
 }
 
 function WeekCourses({ groups, dates, today, day, open, colors }) {
-  const lastPeriod = Math.max(9, ...groups.flat().map(g => g.end));
+  const lastPeriod = Math.max(13, ...groups.flat().map(g => g.end));
   return <div className={"twk-schedule" + (day ? " twk-single" : "")}>
     {day === 0 && Array.from({ length: lastPeriod }, (_, i) =>
       <div key={i} className="twk-row" style={{ gridRow: i + 1 }}><span>{i + 1}</span></div>)}
@@ -87,6 +90,10 @@ function WeekCourses({ groups, dates, today, day, open, colors }) {
       return <section key={i} aria-label={weekdayNames[i]} data-current={dates[i] === today} className="twk-column"
         style={{ gridColumn: i + 2, gridRow: "1 / span " + lastPeriod }}>
         {list.length > 0 && <h3>{weekdayNames[i]} {dates[i] === today && <b>今天</b>}<span>{dates[i] && monthDay(dates[i])}</span></h3>}
+        {!day && Array.from({length:lastPeriod},(_,p)=>p+1).filter(p=>p<=13&&!list.some(g=>g.start<=p&&p<=g.end)).map(p=>
+          <button type="button" className="twk-empty-slot" key={"empty"+p} style={{gridRow:p}}
+            aria-label={"在本轮选课中查"+weekdayNames[i]+"第"+p+"节"} title="查找本轮该节可选课程"
+            onClick={()=>requestSlot(state,[[i+1,p]])}><Plus size={13}/></button>)}
         {list.map(({ start, end, slots }) => <div className="twk-block" key={start}
           style={{ gridRow: start + " / " + (end + 1) }}>
           {slots.length > 1 && <span className="twk-overlap">节次重叠 · 请核对</span>}
@@ -181,6 +188,12 @@ export function WeekView({ items, year, term, Lessons }) {
     {!current && <p className="twk-note">{!monday ? "未设置校历，校准周次后可自动定位本周。" :
       today < monday ? "该学期尚未开始，首周始于 " + monday + "。" : "该学期已结束，可按周回看。"}</p>}
     {note && <p className="twk-note">{note} 下方保留教务课表原排节次。</p>}
+    <div className="twk-find">
+      <button type="button" onClick={()=>requestSlot(state,[])}>课表找课</button>
+      <button type="button" onClick={()=>requestSlot(state,[[6,0],[7,0]],true)}>周末网课</button>
+      <button type="button" onClick={()=>requestSlot(state,[[7,0]],true)}>周日网课</button>
+      <span>查本轮选课目录，冲突按本轮已选核对</span>
+    </div>
     {week > 0 ? <>
       <div className="twk-context" role="status">
         <b>{dates.length ? monthDay(dates[0]) + " – " + monthDay(dates[6]) : "第 " + week + " 周"}</b>

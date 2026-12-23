@@ -1,15 +1,15 @@
 import { countReason, reportPreviewIssue, scanStats } from "./diagnostics.js";
 import { kindLabels, relevantGroups } from "./requirements.js";
 import { sportsAudience } from "../academic/sportsClasses.js";
-import { artRestriction, buildNeeds, matchNeed } from "./needs.js";
+import { buildNeeds, matchNeed, selectionRestriction } from "./needs.js";
 import { individualChoices, planSections, timeFilterIssue } from "./planner.js";
 import { currentTerm } from "../academic/projection.js";
 
-export const modes = { plan: "按培养方案", art: "艺术鉴赏", arts: "全部艺术素养", custom: "指定课程" };
+export const modes = { plan: "按培养方案", art: "艺术鉴赏", arts: "全部艺术素养", custom: "指定课程", slot: "按课表选课" };
 export const defaults = {
   mode: "art", kinds: [], audience: "", groupId: "", category: "", query: "", exclude: "", preferredTeacher: "",
   maxCourses: "", maxCredits: "", allowedDays: [], preferredDay: 0, blockedDays: [], blockedPeriods: [],
-  manual: false, strategy: "needed", duration: 30,
+  timeSlots: [], onlineOnly: false, manual: false, strategy: "needed", duration: 30,
 };
 export const sumCredits = list => Number(list.reduce((s, c) => s + Number(c.creditValue ?? c.creditText), 0).toFixed(6));
 export const textKey = s => String(s ?? "").normalize("NFKC").replace(/\s+/g, "").toUpperCase();
@@ -64,7 +64,7 @@ export async function readProfile(io) {
 
 export function scopeFor(f, categories, needs) {
   if (artMode(f.mode)) return categories.filter(c => c.name === "通识选修课");
-  if (f.category !== "") return categories.filter(c => String(c.id) === f.category);
+  if (f.category != null && f.category !== "") return categories.filter(c => String(c.id) === String(f.category));
   if (f.mode === "plan") {
     const groups = relevantGroups(needs.groups, f);
     if (groups.length && groups.every(g => g.catalog)) {
@@ -77,7 +77,7 @@ export function scopeFor(f, categories, needs) {
 }
 
 export function constraints(f, needs, excluded = [], previous = []) {
-  const limited = f.strategy !== "all" && f.mode !== "custom";
+  const limited = f.strategy !== "all" && (f.mode === "plan" || artMode(f.mode));
   const relevant = relevantGroups(needs.groups, f);
   const groupLimits = limited ? Object.fromEntries(relevant.map(g => [g.id, g.remaining])) : {};
   const maxCourses = f.maxCourses === "" ? 0 : Number(f.maxCourses) - previous.length;
@@ -87,12 +87,25 @@ export function constraints(f, needs, excluded = [], previous = []) {
   return { ...f, excluded, previous, groupLimits, maxCourses, maxCredits, done };
 }
 
+function keywordIssue(course, include, exclude) {
+  const search = textKey(course.courseName + "|" + course.kchId);
+  if (include.length && !include.some(k => search.includes(k))) return "未命中限定课名或课号";
+  if (exclude.some(k => search.includes(k))) return "命中排除词";
+  return "";
+}
+
+const excludedClass = (c, exclude) => exclude.length &&
+  exclude.some(k => textKey([c.teacherName, c.classNo, c.location].join("|")).includes(k));
+
 export function assemble(scan, f, excluded = [], previous = []) {
   const options = constraints(f, scan.needs, excluded, previous);
+  const include = keywords(f.query || ""), exclude = keywords(f.exclude || "");
   const sections = options.done ? [] : scan.sections.filter(row => {
     if (artMode(f.mode)) return matchNeed(row, scan.needs, f.mode).ok;
+    if (f.category != null && f.category !== "" && String(row.categoryId) !== String(f.category)) return false;
+    if (f.mode === "slot") return !keywordIssue(row, include, exclude) && !excludedClass(row, exclude) &&
+      matchNeed(row, scan.needs, f.mode).ok;
     if (f.mode !== "plan") return true;
-    if (f.category && String(row.categoryId) !== f.category) return false;
     const match = matchNeed(row, scan.needs, "plan", f.groupId, f.kinds);
     if (!match.ok || match.groupId !== row.groupId) return false;
     if (row.kind !== "sports") return true;
@@ -101,6 +114,23 @@ export function assemble(scan, f, excluded = [], previous = []) {
   });
   const plan = planSections(sections, scan.table, options);
   return { ...plan, done: options.done, credits: sumCredits(plan.chosen) };
+}
+
+// A live manual watch still reads every page of each selected category.
+// A course can span pages, and only a complete catalogue can be rechecked.
+function watchedCourses(io, f, previous) {
+  if (!f.manual || io.allowPartial || io.watchKeys === undefined) return null;
+  if (!Array.isArray(io.watchKeys)) throw Error("请重新勾选教学班。");
+  const taken = new Set(previous.map(c => textKey(c.kchId)));
+  const byCategory = new Map();
+  for (const c of io.watchKeys) {
+    if (c?.categoryId == null || !c.kchId) throw Error("请重新勾选教学班。");
+    if (taken.has(textKey(c.kchId))) continue;
+    const id = String(c.categoryId);
+    if (!byCategory.has(id)) byCategory.set(id, new Set());
+    byCategory.get(id).add(String(c.kchId));
+  }
+  return byCategory;
 }
 
 export async function discover(io, f, categories, profile, previous = []) {
@@ -112,9 +142,11 @@ export async function discover(io, f, categories, profile, previous = []) {
   if (!needs.complete) throw Error("无法确认培养方案或成绩明细，已停止筛选。");
   io.groups?.(needs.groups);
   const scan = { table, needs, sections: [], ignored: [], directory: [], offered: 0, matched: 0,
-    fallback: profile.fallback, stats:scanStats([]), partial:false, includeFull:!!(f.manual && io.allowPartial) };
+    fallback: profile.fallback, stats:scanStats([]), partial:false, includeFull:!!((f.manual || f.mode === "slot") && io.allowPartial) };
   if (constraints(f, needs, [], previous).done || table.currentCredit >= table.maxCredit) return scan;
-  const categoriesToRead = scopeFor(f, categories, needs);
+  const watching = watchedCourses(io, f, previous);
+  if (watching && !watching.size) return scan;
+  const categoriesToRead = scopeFor(f, categories, needs).filter(c => !watching || watching.has(String(c.id)));
   if (!categoriesToRead.length) throw Error("未找到对应选课入口，请先在选课中心刷新课程大类。");
   const include = keywords(f.query), exclude = keywords(f.exclude);
   const stats = scan.stats = scanStats(categoriesToRead);
@@ -158,7 +190,8 @@ export async function discover(io, f, categories, profile, previous = []) {
         if (!Array.isArray(data?.courses) || typeof data.hasMore !== "boolean" ||
             (data.categoryId != null && String(data.categoryId) !== String(source.id)) ||
             (data.page != null && Number(data.page) !== page) ||
-            data.courses.some(row => !row?.kchId || !row.courseName)) {
+            data.courses.some(row => !row?.kchId || !row.courseName ||
+              (row.categoryId != null && String(row.categoryId) !== String(source.id)))) {
           throw Error("课程列表不完整，请刷新该大类。");
         }
         if (data.hasMore && (!data.courses.length || Number(data.nextPage) !== page + 1 || page >= 120))
@@ -182,13 +215,13 @@ export async function discover(io, f, categories, profile, previous = []) {
         const record = {course, state:"filtered", reason:""};
         scan.directory.push(record);
         const filterOut = reason => { record.reason = reason; countReason(stats, reason); };
-        const search = textKey(course.courseName + "|" + course.kchId);
-        if (include.length && !include.some(k => search.includes(k))) {
-          filterOut("未命中限定课名或课号");
+        if (watching && !watching.get(String(source.id)).has(String(course.kchId))) {
+          filterOut("未勾选该课程");
           continue;
         }
-        if (exclude.some(k => search.includes(k))) {
-          filterOut("命中排除词");
+        const keyword = keywordIssue(course, include, exclude);
+        if (keyword) {
+          filterOut(keyword);
           continue;
         }
         const match = matchNeed(course, needs, f.mode, f.groupId, f.kinds);
@@ -249,14 +282,15 @@ export async function discover(io, f, categories, profile, previous = []) {
         const credit = row.creditValue ?? (String(row.creditText || "").trim() || course.creditValue);
         const item = { ...course, ...row, groupId: course.groupId, groupName: course.groupName, kind: course.kind, priority: course.priority, categoryName: course.categoryName, creditValue: Number(credit), categoryId: course.categoryId, kchId: course.kchId, courseName: course.courseName };
         const ignore = reason => scan.ignored.push({section: item, reason});
-        const restriction = artRestriction(item);
-        if ((row.kchId && row.kchId !== course.kchId) || (row.courseName && row.courseName !== course.courseName) ||
+        const restriction = selectionRestriction(item);
+        if ((row.categoryId != null && String(row.categoryId) !== String(course.categoryId)) ||
+          (row.kchId && row.kchId !== course.kchId) || (row.courseName && row.courseName !== course.courseName) ||
           !row.classNo || !Number.isFinite(item.creditValue) || item.creditValue <= 0 ||
           (course.creditValue != null && Number(course.creditValue) !== item.creditValue)) {
           ignore("教学班标识或学分待核对");
         } else if (restriction) {
           ignore(restriction);
-        } else if (exclude.some(k => textKey(row.teacherName + "|" + row.classNo + "|" + row.location).includes(k))) {
+        } else if (excludedClass(item, exclude)) {
           ignore("已按排除词过滤");
         } else if (f.mode === "plan" && course.kind === "sports") {
           const target = sportsAudience(textKey(course.kchId), row.classNo);
@@ -295,7 +329,7 @@ export async function submitPlan(io, chosen, table, session) {
   const taken = [];
   for (const section of chosen) {
     io.ensure();
-    const restriction = artRestriction(section);
+    const restriction = selectionRestriction(section);
     if (restriction) throw Error(restriction);
     const check = planSections([section], table, {});
     if (check.chosen.length !== 1) throw Error("课表或学分已变化，请重新筛选。");

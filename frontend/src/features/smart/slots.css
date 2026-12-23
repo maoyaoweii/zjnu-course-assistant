@@ -1,0 +1,61 @@
+.sb-panel { container: slotboard / inline-size; }
+.sb-panel .sb-heading,.sb-quick,.sb-options,.sb-query,.sb-legend,.sb-options label,.sb-source,.sb-source label,.sm-guard-note,.sm-guard-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.sb-panel .sb-title { font-size:16px; font-weight:600; gap:7px; }
+.sb-title svg:first-child,.sb-query svg { color:#75dec9; }
+.sb-up { transform:rotate(180deg); }
+.sb-quick button,.sb-options button { background:#163639; border:1px solid #28645f; border-radius:8px; color:#8bebd5; padding:7px 11px; font-size:12px; }
+.sb-quick button:enabled:hover,.sb-options button:enabled:hover { background:#21534f; }
+.sb-query { padding:10px 0 2px; color:#a4eee0; }
+.sb-query strong { font-size:13px; font-weight:500; overflow-wrap:anywhere; }
+.sb-query button { margin-left:auto; }
+.sb-options,.sb-source { margin:12px 0 6px; gap:9px 16px; color:#c6d9eb; font-size:12px; }
+.sb-options input,.sb-source input { accent-color:#64dcbf; height:15px; width:15px; }
+.sb-options select { height:31px; padding-inline:7px; }
+.sb-legend { margin:12px 0 8px; color:#b6cce1; font-size:11px; gap:14px; }
+.sb-legend span::before { content:""; display:inline-block; margin-right:6px; width:9px; height:9px; background:#749fdd; border-radius:2px; }
+.sb-legend span:nth-child(2)::before { background:#b292e8; }
+.sb-legend span:last-child::before { background:#66dec5; }
+.sb-matrix table { width:100%; table-layout:fixed; border-spacing:3px; border-collapse:separate; font-size:12px; }
+.sb-matrix th { font-weight:500; color:#9bb1ca; }
+.sb-matrix tr>:first-child { width:25px; }
+.sb-matrix td,.sb-matrix th { padding:0; text-align:center; }
+.sb-matrix button { border:1px solid transparent; border-radius:5px; min-height:31px; width:100%; max-width:100%; background:#1d2c40; font-size:12px; padding:4px; gap:3px; }
+.sb-matrix td button { height:34px; }
+.sb-matrix th button { color:#d3e3f5; background:#101b2c; }
+.sb-matrix th:nth-last-child(-n+2) button { color:#82ddcd; }
+.sb-matrix th svg { width:13px; }
+.sb-matrix tr:is(:nth-child(6),:nth-child(10)) td { padding-top:5px; }
+.sb-matrix button span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.sb-matrix td svg { color:#7491ad; height:13px; }
+.sb-matrix button[data-kind=taken] { background:#233e63; color:#c0ddff; }
+.sb-matrix button[data-kind=plan] { background:#423660; color:#eddcff; }
+.sb-matrix button[aria-pressed=true],.sb-matrix button:enabled:hover { box-shadow:inset 0 0 0 1.5px #70e7cc; background:#144642; color:#a2f3df; }
+.sb-matrix button[aria-pressed=true] svg { color:#7be4ce; }
+.sm-guard-note { gap:6px; color:#98e3d2; margin-top:10px; font-size:12px; }
+.sm-guard-actions { margin-top:10px; justify-content:space-between; gap:6px; }
+.sm-guard-actions button { min-height:33px; }
+.sm-modes .sm-slot-mode { grid-column:1/-1; }
+#timetable-table .sb-day { display:inline-flex; align-items:center; gap:3px; cursor:pointer; color:inherit; }
+#timetable-table .sb-day svg { width:13px; height:13px; }
+#timetable-table .sb-add { width:14px; height:14px; margin:auto; opacity:.32; }
+#timetable-table button:enabled:hover .sb-add { opacity:1; color:var(--primary); }
+.twk-view .twk-find { display:flex; flex-wrap:wrap; align-items:center; gap:5px 12px; margin:8px 0; color:#abc1d8; font-size:12px; }
+.twk-view .twk-find button,.twk-view .twk-find button:enabled:hover { color:#77dec8; background:#113638; padding:6px 10px; border-radius:6px; cursor:pointer; }
+.twk-column .twk-empty-slot { display:none; }
+@container term (min-width:821px) {
+  .twk-schedule:not(.twk-single) .twk-column .twk-empty-slot { display:grid; place-items:center; width:100%; color:#68839b; border-radius:5px; background:transparent; cursor:pointer; }
+  .twk-schedule:not(.twk-single) .twk-column .twk-empty-slot:enabled:hover { color:#8bead4; background:#163638; }
+}
+@container slotboard (max-width:540px) {
+  .sb-matrix tr>:first-child {width:18px;}
+  .sb-matrix table { border-spacing:2px; }
+  .sb-matrix th svg { display:none; }
+  .sb-matrix button { font-size:11px; padding:2px; }
+  .sb-quick { gap:5px; }
+  .sb-quick button { padding:6px; }
+  .sb-panel .sb-title { font-size:15px; }
+  .sb-options { gap:8px 12px; }
+}
+@container workspace (max-width:720px) {
+  .sm-grid:has(.sb-open) .sm-filters { grid-row:2; }
+}

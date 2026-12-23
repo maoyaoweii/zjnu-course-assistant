@@ -42,7 +42,10 @@ $tools = "$env:ANDROID_HOME\build-tools\34.0.0"
 if (-not (Test-Path "$tools\apksigner.bat")) { throw "Android SDK Build Tools 34.0.0 required" }
 $keystore = Join-Path $work 'assistant.p12'
 $secret = Join-Path $work 'assistant.dpapi'
-$previous = Join-Path $output '浙师大综合教务助手-2.5.2.apk'
+$previous = Join-Path $output '浙师大综合教务助手-2.6.0.apk'
+if (-not (Test-Path -LiteralPath $previous -PathType Leaf)) {
+    $previous = Join-Path $output '浙师大综合教务助手-2.5.2.apk'
+}
 if (-not (Test-Path -LiteralPath $previous -PathType Leaf)) {
     $previous = Join-Path $output '浙师大综合教务助手-2.5.1.apk'
 }
@@ -68,6 +71,14 @@ if (-not (Test-Path -LiteralPath $keystore) -and ($previousDigest -or (Test-Path
 }
 Push-Location $PSScriptRoot
 try {
+    $leaseTests = Join-Path $work 'lease-tests'
+    [IO.Directory]::CreateDirectory($leaseTests) | Out-Null
+    & "$Jdk\bin\javac.exe" -encoding UTF-8 -d $leaseTests `
+        'src/main/java/cn/local/zjnu/assistant/WatchLease.java' `
+        'src/test/java/cn/local/zjnu/assistant/WatchLeaseTest.java'
+    if ($LASTEXITCODE) { throw 'Watch test compilation failed' }
+    & "$Jdk\bin\java.exe" -ea -cp $leaseTests cn.local.zjnu.assistant.WatchLeaseTest
+    if ($LASTEXITCODE) { throw 'Watch lease test failed' }
     if (-not (Test-Path -LiteralPath $secret)) {
         if (Test-Path -LiteralPath $keystore) { throw 'Existing key is missing its DPAPI secret. Restore it before building.' }
         $password = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
@@ -93,8 +104,8 @@ try {
     & "$tools\apksigner.bat" verify --verbose $apk
     if ($LASTEXITCODE) { throw 'Invalid signature' }
     $badging = & "$tools\aapt.exe" dump badging $apk
-    if ($LASTEXITCODE -or -not ($badging -match "^package: name='cn\.local\.zjnu\.assistant' versionCode='28' versionName='2\.6\.0'")) {
-        throw 'Expected cn.local.zjnu.assistant version 2.6.0 (28).'
+    if ($LASTEXITCODE -or -not ($badging -match "^package: name='cn\.local\.zjnu\.assistant' versionCode='29' versionName='2\.7\.0'")) {
+        throw 'Expected cn.local.zjnu.assistant version 2.7.0 (29).'
     }
     if ($previousDigest -and (Get-AssistantSigningDigest $apk) -ne $previousDigest) {
         throw 'Signing certificate differs from the previous release. Cannot install as an update.'
@@ -105,7 +116,7 @@ try {
     if ($LASTEXITCODE) { throw 'Offline APK integration checks failed' }
     if (-not $TestOnly) {
         [IO.Directory]::CreateDirectory($output) | Out-Null
-        $target = Join-Path $output '浙师大综合教务助手-2.6.0.apk'
+        $target = Join-Path $output '浙师大综合教务助手-2.7.0.apk'
         Copy-Item -LiteralPath $apk -Destination $target -Force
         Get-FileHash -LiteralPath $target -Algorithm SHA256
     }
