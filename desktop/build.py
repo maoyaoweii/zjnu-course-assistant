@@ -17,7 +17,7 @@ from pathlib import Path
 DESKTOP = Path(__file__).resolve().parent
 ROOT = DESKTOP.parent
 NAME = "浙师大综合教务助手.exe"
-VERSION = "2.5.2"
+VERSION = "2.6.0"
 RELEASE = f"浙师大综合教务助手-{VERSION}.exe"
 SDK_VERSION = "1.0.3351.48"
 SDK_SHA256 = "ad98e9d951361e62b6edc137273ec1787242c5c28539c1a101f98a1e07d060f9"

@@ -13,6 +13,8 @@ import { Button } from "../../components/ui/button";
 import { Dialog, DialogDescription, DialogPopup, DialogHeader, DialogTitle, DialogPanel, DialogFooter } from "../../components/ui/dialog";
 import { modes, defaults, artMode, checked, signature } from "./engine.js";
 import { useSmart, timeLabel } from "./useSmart.js";
+import { PickFilters, PickPanel } from "./PickPanel.jsx";
+import { daySummary } from "./picking.js";
 import "./smart.css";
 
 const dayNames = ["一","二","三","四","五","六","日"];
@@ -34,7 +36,8 @@ function SmartFilters({ sm, categories }) {
     <div className="sm-line"><h2><SlidersHorizontal/>筛选条件</h2>
       <button className="sm-link" disabled={busy} onClick={() => change(defaults)}>重置</button></div>
     <fieldset disabled={busy}>
-      <legend>需要哪些课</legend>
+      <PickFilters sm={sm}/>
+      <div className="sm-line"><strong>需要哪些课</strong></div>
       <div className="sm-modes">{Object.entries(modes).map(([key,label])=>
         <button type="button" key={key} aria-pressed={key === f.mode}
           onClick={() => change({ mode:key, kinds:[], audience:"", query:"", category:"", groupId:"", strategy:key === "custom" ? "all":"needed" })}>{label}</button>)}</div>
@@ -68,7 +71,7 @@ function SmartFilters({ sm, categories }) {
       </details>
     </fieldset>
     {!!sm.removed.length && <p>已排除 {sm.removed.length} 个班。重置或切换筛选方式会清空排除记录。</p>}
-    {!busy && f.mode !== "plan" && <button className="sm-main sm-full" onClick={() => sm.run("scan")}><Search />{sm.scan ? "重新筛选" : "开始筛选"}</button>}
+    {!busy && <button className="sm-main sm-full" onClick={() => sm.run("scan")}><Search />{sm.scan ? "重新筛选" : f.manual ? "查找教学班" : f.mode === "plan" ? "自动筛选所需课程" : "开始筛选"}</button>}
   </div>;
 }
 
@@ -78,7 +81,7 @@ function Row({item:c, reason, action, badge}) {
     <div className="sm-info">
       <div className="sm-tags">{badge && <span className={badge === "暂拟" ? "sm-good" : ""}>{badge}</span>}<strong>{c.courseName}</strong>{c.classNo && <small>{c.classNo} 班</small>}
         {Number.isFinite(c.creditValue) && <span>{c.creditValue} 学分</span>}
-        {!reason && Number.isFinite(available) && <span className="sm-good">余 {available} 位</span>}
+        {!reason && available > 0 && Number.isFinite(available) && <span className="sm-good">余 {available} 位</span>}
       </div>
       <p>{[c.teacherName, c.sksj, c.location].filter(Boolean).join("　")}</p>
       {!reason && (badge || c.groupName) && <p>{[badge && c.categoryName, badge && c.kchId, c.groupName].filter(Boolean).join(" · ")}</p>}
@@ -110,7 +113,8 @@ function Results({ sm, stale, ask }) {
   if (!scan && sm.error) return <p>这次操作未完成，具体原因见上方。{sm.diagnostic?.preview && "本次筛选没有提交选课。"}</p>;
   if (!scan || !plan) return <div className="sm-empty">
     <span><ListChecks/></span><h3>{busy ? "正在处理" : sm.history.length ? "本次记录已保留" : "先筛选，再确认"}</h3>
-    <p>助手会核对修读记录、课表、剩余学分和教学班余量。<br/>筛选不会提交，手动排除一个班后会自动重排。</p>
+    <p>{f.manual ? "勾选想上的教学班，选择立即补选或等待空位。未勾选的班不会提交。" : "助手会核对已修、在修、课表和余量。排除一个班后自动重排。"}</p>
+    <p>{daySummary(f)} · {chooseLabel(f)}</p>
   </div>;
   const skipped = [...plan.skipped,...scan.ignored];
   const relevant = scan.needs.groups.filter(g => artMode(f.mode) && g.art);
@@ -127,7 +131,9 @@ function Results({ sm, stale, ask }) {
       <div><small>拟新增</small><strong>{plan.credits} <i>学分</i></strong></div>
       <div><small>选后学分</small><strong>{Number((scan.table.currentCredit + plan.credits).toFixed(5))}<i> / {scan.table.maxCredit}</i></strong></div>
     </div>
-    {!plan.chosen.length && <div className="sm-none">{explainEmpty(scan,plan,removed)}</div>}
+    {f.manual ? <PickPanel key={scan.when} sm={sm} Row={Row}/> :
+      !plan.chosen.length && <div className="sm-none">{explainEmpty(scan,plan,removed)}</div>}
+    {f.manual && !!sm.choices.length && !plan.chosen.length && <p className="sm-warn">勾选的班暂时没有空位，可开启自动补选等待余量。</p>}
     </>}
     <ScanReport scan={scan} plan={plan} refresh={() => sm.run("scan", true)}/>
     {f.mode === "plan" && <NeedReport form={f} scan={scan} plan={plan} />}
@@ -136,13 +142,14 @@ function Results({ sm, stale, ask }) {
     {plan.approximate && <p className="sm-warn">本次搜索规模较大，已给出可行组合，可能还有门数更多的组合。</p>}
     {scan.fallback && <p className="sm-warn">独立成绩单暂不可用，本次依据培养方案查重，请核对其他已修课。</p>}
     {!scan.partial && stale && <p className="sm-warn">已选课表发生变化，请重新筛选。</p>}
-    {!scan.partial && plan.chosen.map(c=><Row key={c.doJxbId} item={c} action={<button className="sm-link" aria-label={"排除"+c.courseName+c.classNo} onClick={()=>sm.discard(exclusionKey(c))}><X/>排除</button>}/>)}
+    {!scan.partial && f.manual && !!plan.chosen.length && <h2>当前可提交</h2>}
+    {!scan.partial && plan.chosen.map(c=><Row key={c.doJxbId} item={c} action={!f.manual && <button className="sm-link" aria-label={"排除"+c.courseName+c.classNo} onClick={()=>sm.discard(exclusionKey(c))}><X/>排除</button>}/>)}
     {!scan.partial && !plan.done && !out && <div className="sm-actions">
       <button className="sm-main" disabled={stale || !plan.chosen.length} onClick={()=>ask("batch")}><CheckCheck/>一键补选 {plan.chosen.length} 门</button>
       <div className="sm-auto">
-        <button disabled={stale} className="sm-outline" onClick={()=>ask("watch")}><Timer/>有空位自动补选</button>
+        <button disabled={stale || (f.manual && !sm.choices.length)} className="sm-outline" onClick={()=>ask("watch")}><Timer/>{f.manual ? "勾选班级自动补选" : "有空位自动补选"}</button>
         <select aria-label="自动补选时长" value={f.duration} onChange={e=>sm.change({duration:Number(e.target.value)})}>
-          {[10,30,60,120].map(v=><option key={v} value={v}>{v} 分钟</option>)}
+          {[10,30,60,120,240,480].map(v=><option key={v} value={v}>{v} 分钟</option>)}
         </select>
       </div>
     </div>}
@@ -161,19 +168,23 @@ function ConfirmSelection({ sm, kind, close, stale, categories }) {
   return <Dialog open={!!kind} onOpenChange={open=>{if(!open)close()}}>
     <DialogPopup>
       <DialogHeader><DialogTitle>{watch ? "开启有空位自动补选" : "确认补选 " + plan.chosen.length + " 门课"}</DialogTitle>
-        <DialogDescription>{watch ? "会立即提交下列组合，并每 60 秒复查一次，持续 " + f.duration + " 分钟。符合条件的新教学班也会直接提交，不再逐门询问。" : "仅向教务系统提交下面列出的教学班，其他课程保持不变。"}</DialogDescription>
+        <DialogDescription>{watch ? (plan.chosen.length ? "立即提交当前方案，再约每 60 秒复查一次，" : "暂不提交，约每 60 秒复查一次，") + "最多等待 " + f.duration + " 分钟。" + (f.manual ? "只会提交下列勾选的班，不会替换为其他班。" : "符合条件的新教学班也会直接提交，不再逐门询问。") : "仅向教务系统提交下面列出的教学班，其他课程保持不变。"}</DialogDescription>
       </DialogHeader>
       <DialogPanel>
         <div className="sm-confirm">
+          <p>{f.manual ? "手动选班" : "自动匹配"} · {daySummary(f)}</p>
+          {watch && f.manual && <p>立即提交 {plan.chosen.length} 个班。与已选课冲突、同课其他班或达到上限的班会跳过。</p>}
           <strong>{modes[f.mode]} · {chooseLabel(f)} · {limits || "以本轮学分上限为限"}</strong>
           {f.mode === "plan" && <p>{kindSummary(f.kinds)}
             {(!f.kinds.length || f.kinds.includes("sports")) && " · 体育班 " + (f.audience ? f.audience+"生可选" : "仅男女均可")}</p>}
           <p>{[category?.name,group?.name, f.query && "匹配 " + f.query, f.exclude && "排除 " + f.exclude, f.preferredTeacher && "优先 " + f.preferredTeacher].filter(Boolean).join(" · ")}</p>
           {f.blockedDays.length+f.blockedPeriods.length>0 && <p>避开 {[...f.blockedDays.map(i=>"周"+dayNames[i-1]), ...f.blockedPeriods.map(i=>"第"+i+"节")].join("、")}</p>}
-          {plan.chosen.map(c=><Row key={c.doJxbId} item={c} />)}
+          {watch && f.manual ? sm.choices.map(({c,key})=><Row key={key} item={c} badge={plan.chosen.includes(c) ? "立即提交" : "仅等此班"}/>) :
+            plan.chosen.map(c=><Row key={c.doJxbId} item={c} />)}
+          {watch && !f.manual && !!sm.removed.length && <p>已手动排除 {sm.removed.length} 个班，后续查询仍跳过这些班。</p>}
           {!plan.chosen.length && <p>目前没有符合条件的教学班，开启后将等待空位。</p>}
           {plan.unknownTimeCount>0 && <p className="sm-warn">已有 {plan.unknownTimeCount} 门课的时间不完整，仍有冲突可能。</p>}
-          <p>退选受学校规则限制。遇到课表变更、结果不明或待筛选，剩余提交会停止。{watch && "关闭或刷新页面将停止任务。"}</p>
+          <p>退选受学校规则限制。遇到课表变更、结果不明或待筛选，剩余提交会停止。{watch && "请保持应用联网和页面打开，勿与其他补选任务并行。关闭或刷新页面将停止任务。"}</p>
           {stale && <p className="sm-warn">课表已更新，请重新筛选。</p>}
         </div>
       </DialogPanel>
@@ -206,7 +217,7 @@ export function SmartView() {
   }
   return <section className="smart-view" aria-label="智能补选">
     <div className="sm-wrap">
-      <header className="sm-header"><div><h1><Sparkles/>智能补选</h1><p>按培养方案找出还缺的课，再排除已修、重复、满班和时间冲突。</p></div>
+      <header className="sm-header"><div><h1><Sparkles/>智能补选</h1><p>按培养方案自动匹配，或手动勾选教学班。有空位时可自动补选。</p></div>
         <button className="sm-outline" onClick={()=>app.tree.switchTab("timetable")}>本轮已选 {snap.timetable.currentCredit} / {snap.timetable.maxCredit} 学分 <ArrowUpRight/></button>
       </header>
       <div className="sm-grid">

@@ -42,7 +42,10 @@ $tools = "$env:ANDROID_HOME\build-tools\34.0.0"
 if (-not (Test-Path "$tools\apksigner.bat")) { throw "Android SDK Build Tools 34.0.0 required" }
 $keystore = Join-Path $work 'assistant.p12'
 $secret = Join-Path $work 'assistant.dpapi'
-$previous = Join-Path $output '浙师大综合教务助手-2.5.1.apk'
+$previous = Join-Path $output '浙师大综合教务助手-2.5.2.apk'
+if (-not (Test-Path -LiteralPath $previous -PathType Leaf)) {
+    $previous = Join-Path $output '浙师大综合教务助手-2.5.1.apk'
+}
 if (-not (Test-Path -LiteralPath $previous -PathType Leaf)) {
     $previous = Join-Path $output '浙师大综合教务助手-2.5.apk'
 }
@@ -90,8 +93,8 @@ try {
     & "$tools\apksigner.bat" verify --verbose $apk
     if ($LASTEXITCODE) { throw 'Invalid signature' }
     $badging = & "$tools\aapt.exe" dump badging $apk
-    if ($LASTEXITCODE -or -not ($badging -match "^package: name='cn\.local\.zjnu\.assistant' versionCode='27' versionName='2\.5\.2'")) {
-        throw 'Expected cn.local.zjnu.assistant version 2.5.2 (27).'
+    if ($LASTEXITCODE -or -not ($badging -match "^package: name='cn\.local\.zjnu\.assistant' versionCode='28' versionName='2\.6\.0'")) {
+        throw 'Expected cn.local.zjnu.assistant version 2.6.0 (28).'
     }
     if ($previousDigest -and (Get-AssistantSigningDigest $apk) -ne $previousDigest) {
         throw 'Signing certificate differs from the previous release. Cannot install as an update.'
@@ -102,7 +105,7 @@ try {
     if ($LASTEXITCODE) { throw 'Offline APK integration checks failed' }
     if (-not $TestOnly) {
         [IO.Directory]::CreateDirectory($output) | Out-Null
-        $target = Join-Path $output '浙师大综合教务助手-2.5.2.apk'
+        $target = Join-Path $output '浙师大综合教务助手-2.6.0.apk'
         Copy-Item -LiteralPath $apk -Destination $target -Force
         Get-FileHash -LiteralPath $target -Algorithm SHA256
     }

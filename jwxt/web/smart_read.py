@@ -123,6 +123,10 @@ def _join(details, summary, code):
 
 
 class SmartReadMixin:
+    # Interactive previews should fail fast. A background reader can allow
+    # slower TLS handshakes within the same overall request deadline.
+    smart_connect_timeout = 4
+
     def _clear_smart_reads(self):
         self._smart_catalogs = {}
         self._smart_active = {}
@@ -161,7 +165,8 @@ class SmartReadMixin:
             if remaining <= 0:
                 raise _timeout()
             connect, read = requested if isinstance(requested, tuple) else (requested, requested)
-            return min(connect or 4, 4, remaining), min(read or idle, idle, remaining)
+            limit = 10 if mode == "live" else self.smart_connect_timeout
+            return min(connect or limit, limit, remaining), min(read or idle, idle, remaining)
 
         if not self.lock.acquire(timeout=LOCK_WAIT):
             raise SmartReadError("smart_busy", "教务助手正在处理其他请求，请稍后重试。", 503)

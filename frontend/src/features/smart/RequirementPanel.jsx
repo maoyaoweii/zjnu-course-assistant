@@ -1,5 +1,5 @@
 import { groupCoverage } from "./completion.js";
-import { Check, Search } from "lucide-react";
+import { Check } from "lucide-react";
 import { kindLabels, kindSummary, relevantGroups } from "./requirements.js";
 
 export function NeedFilters({ sm }) {
@@ -32,10 +32,7 @@ export function NeedFilters({ sm }) {
         {options.map(g => <option key={g.id} value={g.id}>{g.name} · 缺 {g.remaining} 分</option>)}
       </select>
     </label>}
-    {!busy && <button type="button" className="sm-main sm-full" onClick={() => sm.run("scan")}>
-      <Search />{sm.scan ? "重新筛选" : "自动筛选所需课程"}
-    </button>}
-    <small>只生成方案，提交前需要确认。</small>
+
   </div>;
 }
 

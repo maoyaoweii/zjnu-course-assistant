@@ -17,9 +17,23 @@ function units(value) {
   return Number.isSafeInteger(scaled) && amount >= 0 && Math.abs(scaled / 1e6 - amount) < 1e-9 ? scaled : NaN;
 }
 
+export function timeFilterIssue({ allowedDays = [], blockedDays = [], blockedPeriods = [], preferredDay = 0 }) {
+  const valid = (items, max) => Array.isArray(items) &&
+    items.every(n => Number.isInteger(n) && n >= 1 && n <= max);
+  if (!valid(allowedDays, 7) || !valid(blockedDays, 7)) return "星期请从周一到周日中选择。";
+  if (!valid(blockedPeriods, maxJieci)) return "避开节次请在第 1 至 " + maxJieci + " 节中选择。";
+  if (!Number.isInteger(preferredDay) || preferredDay < 0 || preferredDay > 7)
+    return "优先星期请选周一到周日，或不指定。";
+  if (preferredDay && ((allowedDays.length && !allowedDays.includes(preferredDay)) || blockedDays.includes(preferredDay)))
+    return "优先星期必须在允许范围内，且不能是已避开的星期。";
+  if (allowedDays.length && allowedDays.every(day => blockedDays.includes(day)))
+    return "允许的星期已全部避开，请调整上课日。";
+  return "";
+}
+
 function timeOf(row) {
   const times = new Set(), days = new Set(), periods = new Set();
-  let complete = row?.timeComplete !== false && Array.isArray(row?.slots) && row.slots.length > 0 &&
+  let complete = (row?.timeComplete === undefined || row.timeComplete === true) && Array.isArray(row?.slots) && row.slots.length > 0 &&
     !/(待定|未排|暂未|待通知|^--$)/.test(trim(row?.sksj));
   for (const slot of Array.isArray(row?.slots) ? row.slots : []) {
     if (!Array.isArray(slot) || slot.length !== 3 || !slot.every(Number.isInteger)) {
@@ -36,17 +50,18 @@ function timeOf(row) {
     periods.add(p);
   }
   // The school can send multiple meetings. A partial parse must not look like a free day.
-  for (const [, day] of trim(row?.sksj).matchAll(/星期([一二三四五六日天])/g)) {
-    if (!days.has(day === "天" ? 7 : "一二三四五六日".indexOf(day) + 1)) complete = false;
+  for (const [, day] of normalized(row?.sksj).matchAll(/(?:星期|周)([一二两三四五六日天七1-7])/g)) {
+    const number = Number(day) || "一二三四五六日".indexOf(day.replace("两", "二").replace(/[天七]/, "日")) + 1;
+    if (!days.has(number)) complete = false;
   }
   return { times, days, periods, complete };
 }
 
 function identities(row) {
-  const course = trim(row?.kchId);
+  const codes = new Set([row?.kchId, row?.courseNo, row?.code, row?.kch].map(normalized).filter(Boolean));
   const name = normalized(row?.courseName || row?.name);
   return [
-    ...(course ? ["course/" + course] : []),
+    ...Array.from(codes, code => "course/" + code),
     ...(name ? ["name/" + name] : []),
     ...[row?.jxbId, row?.doJxbId].map(trim).filter(Boolean).map(id => "class/" + id),
   ];
@@ -57,7 +72,8 @@ function occupied(table) {
   let unknownTimeCount = 0, knownCredits = 0;
   for (const field of ["selectedCourseIds", "selectedClassIds", "selectedDoJxbIds"]) {
     const prefix = field === "selectedCourseIds" ? "course/" : "class/";
-    for (const value of table?.[field] || []) if (trim(value)) ids.add(prefix + trim(value));
+    for (const value of table?.[field] || []) if (trim(value))
+      ids.add(prefix + (field === "selectedCourseIds" ? normalized(value) : trim(value)));
   }
   for (const row of table?.entries || []) {
     // Pending selections occupy the same resources as confirmed ones.
@@ -192,8 +208,11 @@ function evaluate(sections, timetable, options) {
   const input = Array.isArray(sections) ? sections : [];
   const reasons = new Map(), eligible = [];
   const table = occupied(timetable);
+  for (const row of options.previous || []) for (const id of identities(row)) table.ids.add(id);
   const excluded = new Set(Array.from(options.excluded || [], trim));
-  const blockDays = new Set(options.blockedDays || []), blockPeriods = new Set(options.blockedPeriods || []);
+  const timeIssue = timeFilterIssue(options);
+  const allowedDays = new Set(timeIssue ? [] : options.allowedDays);
+  const blockDays = new Set(timeIssue ? [] : options.blockedDays), blockPeriods = new Set(timeIssue ? [] : options.blockedPeriods);
   const teachers = trim(options.preferredTeacher).split(/[，,、;；\s]+/u).map(normalized).filter(Boolean);
   const cap = units(timetable?.maxCredit);
   const current = Math.max(units(timetable?.currentCredit), table.knownCredits);
@@ -201,10 +220,13 @@ function evaluate(sections, timetable, options) {
   const count = numeric(options.maxCourses ?? 0);
   const personal = units(options.maxCredits ?? 0);
   const maxCount = count || Infinity;
+  // Encode both preferences in the existing JS and Wasm score. One more
+  // preferred-day course outweighs every possible preferred-teacher match.
+  const dayWeight = Math.min(maxCount, input.length) + 1;
   const budget = Math.min(schoolBudget, personal || Infinity);
   const invalid = !Number.isFinite(schoolBudget) || !Array.isArray(timetable?.entries)
     ? "课表或学分上限待确认" :
-    !Number.isSafeInteger(count) || count < 0 || !Number.isFinite(personal) ? "本次选课上限无效" : "";
+    !Number.isSafeInteger(count) || count < 0 || !Number.isFinite(personal) ? "本次选课上限无效" : timeIssue;
 
   input.forEach((section, index) => {
     const skip = reason => reasons.set(index, reason);
@@ -221,6 +243,7 @@ function evaluate(sections, timetable, options) {
     if (capacity <= selected) return skip("教学班已满");
     const { times, days, periods, complete } = timeOf(section);
     if (!complete) return skip("时间或周次待确认");
+    if (allowedDays.size && [...days].some(day => !allowedDays.has(day))) return skip("有上课时段不在允许的星期内");
     if (intersects(days, blockDays) || intersects(periods, blockPeriods)) return skip("不符合空闲日或节次要求");
     if (intersects(times, table.times)) return skip("与已选或待筛课程时间冲突");
     if (cost > schoolBudget) return skip("超出教务剩余学分");
@@ -228,7 +251,8 @@ function evaluate(sections, timetable, options) {
     const group = trim(section.groupId);
     const limit = group && Object.hasOwn(options.groupLimits || {}, group) ? units(options.groupLimits[group]) : 0;
     if (limit && cost === 0) return skip("不能补足该分组学分");
-    const preferred = Number(teachers.some(name => normalized(section.teacherName).includes(name)));
+    const preferred = (days.has(options.preferredDay) ? dayWeight : 0) +
+      Number(teachers.some(name => normalized(section.teacherName).includes(name)));
     const priority = Number.isFinite(section.priority) ? section.priority : 0;
     eligible.push({ index, section, course, ids, times, keys: [...ids, ...times], cost,
       group, limit, priority, preferred, seats: capacity - selected });

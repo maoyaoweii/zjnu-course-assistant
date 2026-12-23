@@ -1,22 +1,29 @@
 import { countReason, reportPreviewIssue, scanStats } from "./diagnostics.js";
 import { kindLabels, relevantGroups } from "./requirements.js";
 import { sportsAudience } from "../academic/sportsClasses.js";
-import { buildNeeds, matchNeed } from "./needs.js";
-import { individualChoices, planSections } from "./planner.js";
+import { artRestriction, buildNeeds, matchNeed } from "./needs.js";
+import { individualChoices, planSections, timeFilterIssue } from "./planner.js";
 import { currentTerm } from "../academic/projection.js";
 
 export const modes = { plan: "按培养方案", art: "艺术鉴赏", arts: "全部艺术素养", custom: "指定课程" };
 export const defaults = {
   mode: "art", kinds: [], audience: "", groupId: "", category: "", query: "", exclude: "", preferredTeacher: "",
-  maxCourses: "", maxCredits: "", blockedDays: [], blockedPeriods: [], strategy: "needed", duration: 30,
+  maxCourses: "", maxCredits: "", allowedDays: [], preferredDay: 0, blockedDays: [], blockedPeriods: [],
+  manual: false, strategy: "needed", duration: 30,
 };
 export const sumCredits = list => Number(list.reduce((s, c) => s + Number(c.creditValue ?? c.creditText), 0).toFixed(6));
 export const textKey = s => String(s ?? "").normalize("NFKC").replace(/\s+/g, "").toUpperCase();
 export const keywords = s => s.split(/[\n,，、;；]+/).map(textKey).filter(Boolean);
 export const artMode = mode => mode === "art" || mode === "arts";
+// Keep the server's preflight format separate from local comparisons.
 export const stamp = table => table.entries.map(e => [e.kchId, e.classNo, e.sksj].map(v => String(v || "")).join("|")).sort();
-export const signature = t => JSON.stringify([t?.currentCredit, t?.maxCredit, t?.entries ? stamp(t) : null]);
+// A refresh rotates operation IDs, but must preserve each class and screening state.
+const stableRows = entries => entries.map(e => JSON.stringify([
+  e.kchId, e.classNo, e.jxbId, e.sksj, e.creditValue, String(e.sxbj),
+])).sort();
+export const signature = t => JSON.stringify([t?.currentCredit, t?.maxCredit, t?.entries ? stableRows(t.entries) : null]);
 export const checked = (row, e) => String(row.kchId) === String(e.kchId) &&
+  (!row.jxbId || !e.jxbId || String(row.jxbId) === String(e.jxbId)) &&
   ((row.classNo && e.classNo && String(e.classNo) === String(row.classNo)) ||
    (!e.classNo && ((e.jxbId && row.jxbId === e.jxbId) || (e.doJxbId && row.doJxbId === e.doJxbId))));
 
@@ -24,13 +31,17 @@ export function validateFilters(f) {
   if (f.mode === "plan" && f.kinds != null && (!Array.isArray(f.kinds) || f.kinds.some(k => !Object.hasOwn(kindLabels,k))))
     throw Error("请选择有效的培养方案类别。");
   if (!Object.hasOwn(modes, f.mode)) throw Error("请选择筛选范围。");
+  if (!["needed", "all"].includes(f.strategy)) throw Error("请选择按需补足或全部符合。");
+  const issue = timeFilterIssue(f);
+  if (issue) throw Error(issue);
   if (f.mode === "custom" && !keywords(f.query).length) throw Error("请指定要选的课程名或课程号，可用逗号分隔。");
   if (f.maxCourses !== "" && !/^[1-9]\d*$/.test(String(f.maxCourses))) throw Error("门数上限请填正整数，或留空。");
   if (f.maxCredits !== "" && !(Number(f.maxCredits) > 0 && Number.isFinite(Number(f.maxCredits)))) throw Error("学分上限请填写正数，或留空。");
 }
 
 export function validateTable(table) {
-  if (!Array.isArray(table?.entries) || !Number.isFinite(table.maxCredit) || !Number.isFinite(table.currentCredit)
+  if (!Array.isArray(table?.entries) || table.partial || table.entries.some(e => !e || typeof e !== "object" || Array.isArray(e))
+    || !Number.isFinite(table.maxCredit) || !Number.isFinite(table.currentCredit)
     || table.maxCredit <= 0 || table.currentCredit < 0) throw Error("未能确认已选课表或学分上限，已停止。");
   return table;
 }
@@ -66,19 +77,21 @@ export function scopeFor(f, categories, needs) {
 }
 
 export function constraints(f, needs, excluded = [], previous = []) {
-  const limited = f.strategy === "needed" && f.mode !== "custom";
+  const limited = f.strategy !== "all" && f.mode !== "custom";
   const relevant = relevantGroups(needs.groups, f);
   const groupLimits = limited ? Object.fromEntries(relevant.map(g => [g.id, g.remaining])) : {};
   const maxCourses = f.maxCourses === "" ? 0 : Number(f.maxCourses) - previous.length;
   const maxCredits = f.maxCredits === "" ? 0 : Number(f.maxCredits) - sumCredits(previous);
   const done = (f.maxCourses !== "" && maxCourses <= 0) || (f.maxCredits !== "" && maxCredits <= 0) ||
     ((limited || f.mode === "plan") && !relevant.length);
-  return { ...f, excluded, groupLimits, maxCourses, maxCredits, done };
+  return { ...f, excluded, previous, groupLimits, maxCourses, maxCredits, done };
 }
 
 export function assemble(scan, f, excluded = [], previous = []) {
   const options = constraints(f, scan.needs, excluded, previous);
-  const sections = options.done ? [] : f.mode !== "plan" ? scan.sections : scan.sections.filter(row => {
+  const sections = options.done ? [] : scan.sections.filter(row => {
+    if (artMode(f.mode)) return matchNeed(row, scan.needs, f.mode).ok;
+    if (f.mode !== "plan") return true;
     if (f.category && String(row.categoryId) !== f.category) return false;
     const match = matchNeed(row, scan.needs, "plan", f.groupId, f.kinds);
     if (!match.ok || match.groupId !== row.groupId) return false;
@@ -95,10 +108,11 @@ export async function discover(io, f, categories, profile, previous = []) {
   io.note("刷新本轮已选与学分上限");
   const table = validateTable(await io.get("/api/timetable?refresh=1"));
   io.table(table);
-  const needs = buildNeeds(profile.status, table, profile.grades, profile.lessons);
+  const needs = buildNeeds(profile.status, table, profile.grades, profile.lessons, previous);
   if (!needs.complete) throw Error("无法确认培养方案或成绩明细，已停止筛选。");
   io.groups?.(needs.groups);
-  const scan = { table, needs, sections: [], ignored: [], directory: [], offered: 0, matched: 0, fallback: profile.fallback, stats:scanStats([]), partial:false };
+  const scan = { table, needs, sections: [], ignored: [], directory: [], offered: 0, matched: 0,
+    fallback: profile.fallback, stats:scanStats([]), partial:false, includeFull:!!(f.manual && io.allowPartial) };
   if (constraints(f, needs, [], previous).done || table.currentCredit >= table.maxCredit) return scan;
   const categoriesToRead = scopeFor(f, categories, needs);
   if (!categoriesToRead.length) throw Error("未找到对应选课入口，请先在选课中心刷新课程大类。");
@@ -139,7 +153,7 @@ export async function discover(io, f, categories, profile, previous = []) {
         data = await io.post("/api/courses/search", {
           // The school's conflict filter can omit eligible sections. The planner
           // and submit guard both check actual week/day/period slots locally.
-          categoryId: source.id, page, filters: {hasCapacity:["1"]},
+          categoryId: source.id, page, filters: scan.includeFull ? {} : {hasCapacity:["1"]},
         });
         if (!Array.isArray(data?.courses) || typeof data.hasMore !== "boolean" ||
             (data.categoryId != null && String(data.categoryId) !== String(source.id)) ||
@@ -180,12 +194,13 @@ export async function discover(io, f, categories, profile, previous = []) {
         const match = matchNeed(course, needs, f.mode, f.groupId, f.kinds);
         if (!match.ok) {
           filterOut(match.reason);
-          if (include.length || /多个缺口|初级课|学分与/.test(match.reason) || (/同课号|同名/.test(match.reason) && f.mode !== "plan"))
+          if (include.length || /多个缺口|初级课|学分与|禁限选/.test(match.reason) || (/同课号|同名/.test(match.reason) && f.mode !== "plan"))
             scan.ignored.push({ section:course, reason:match.reason, level:"course" });
           continue;
         }
         const group = needs.groups.find(g => g.id === match.groupId);
-        const kind = group?.codeKinds?.[textKey(course.kchId)] || group?.kind;
+        // Explicit art searches can continue even after the credit gap closes.
+        const kind = artMode(f.mode) ? "art" : group?.codeKinds?.[textKey(course.kchId)] || group?.kind;
         source.matched++;
         scan.matched++;
         record.state = "pending";
@@ -234,10 +249,13 @@ export async function discover(io, f, categories, profile, previous = []) {
         const credit = row.creditValue ?? (String(row.creditText || "").trim() || course.creditValue);
         const item = { ...course, ...row, groupId: course.groupId, groupName: course.groupName, kind: course.kind, priority: course.priority, categoryName: course.categoryName, creditValue: Number(credit), categoryId: course.categoryId, kchId: course.kchId, courseName: course.courseName };
         const ignore = reason => scan.ignored.push({section: item, reason});
+        const restriction = artRestriction(item);
         if ((row.kchId && row.kchId !== course.kchId) || (row.courseName && row.courseName !== course.courseName) ||
           !row.classNo || !Number.isFinite(item.creditValue) || item.creditValue <= 0 ||
           (course.creditValue != null && Number(course.creditValue) !== item.creditValue)) {
           ignore("教学班标识或学分待核对");
+        } else if (restriction) {
+          ignore(restriction);
         } else if (exclude.some(k => textKey(row.teacherName + "|" + row.classNo + "|" + row.location).includes(k))) {
           ignore("已按排除词过滤");
         } else if (f.mode === "plan" && course.kind === "sports") {
@@ -270,13 +288,15 @@ export function payloadFor(c, table, session) {
   if (!session) throw Error("请用新版服务重新登录，再提交补选。");
   return { categoryId: c.categoryId, kchId: c.kchId, doJxbId: c.doJxbId, courseName: c.courseName,
     smartSelection: { session, jxbId: String(c.jxbId || ""), classNo: String(c.classNo), sksj: c.sksj, teacherName: c.teacherName || "",
-      creditValue: c.creditValue, location: c.location || "", currentCredit: table.currentCredit, enrolled: stamp(table) } };
+      creditValue: c.creditValue, location: c.location || "", remark: c.remark || "", currentCredit: table.currentCredit, enrolled: stamp(table) } };
 }
 
 export async function submitPlan(io, chosen, table, session) {
   const taken = [];
   for (const section of chosen) {
     io.ensure();
+    const restriction = artRestriction(section);
+    if (restriction) throw Error(restriction);
     const check = planSections([section], table, {});
     if (check.chosen.length !== 1) throw Error("课表或学分已变化，请重新筛选。");
     io.note("正在补选 " + section.courseName + " · " + section.classNo);
@@ -307,7 +327,7 @@ export async function submitPlan(io, chosen, table, session) {
     }
     io.table(after);
     const entry = after.entries.find(e => checked(section, e));
-    if (!reply.ok && !entry) {
+    if (!reply.ok && !entry && signature(after) === signature(table)) {
       io.record(section, "failed", reply.message || "教务系统未接受");
       throw Error("教务系统未接受「" + section.courseName + "」，后续提交已停止。");
     }
@@ -320,15 +340,16 @@ export async function submitPlan(io, chosen, table, session) {
       io.record(section, "pending", "已提交，等待校方筛选");
       throw Error("已有课程等待校方筛选，先核对结果再继续。");
     }
-    io.record(section, "success", "已在课表确认");
-    taken.push(section);
-    if (after.maxCredit !== table.maxCredit || (entry.sksj && section.sksj && entry.sksj !== section.sksj) ||
-        (entry.creditValue != null && Number(entry.creditValue) !== section.creditValue) ||
-        JSON.stringify(stamp(after)) !== JSON.stringify([...stamp(table), ...stamp({ entries: [entry] })].sort()) ||
+    if (after.maxCredit !== table.maxCredit || entry.sksj !== section.sksj || entry.timeComplete === false ||
+        entry.creditValue == null || Number(entry.creditValue) !== section.creditValue ||
+        JSON.stringify(stableRows(after.entries)) !== JSON.stringify(stableRows([...table.entries, entry])) ||
         Math.abs(after.currentCredit - table.currentCredit - section.creditValue) > 1e-5) {
       io.uncertain();
+      io.record(section, "uncertain", "课表或学分与预期不一致，请核对");
       throw Error("课表或合计学分出现其他变化，已暂停后续提交。");
     }
+    io.record(section, "success", "已在课表确认");
+    taken.push(section);
     table = after;
   }
   return { taken, table };

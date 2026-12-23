@@ -12,6 +12,23 @@ const artKind = item => artCourseKind(codesOf(item).find(c => catalogKind([c]) =
 const isListedArt = item => ["appreciation", "other"].includes(artKind(item));
 const list = value => Array.isArray(value) ? value : [];
 
+// Leave logistics and supplies visible. An audience or prerequisite cannot be
+// checked from the catalogue alone, so keep those sections out of automation.
+const restricted = /禁选|限选|仅限|只限|仅面向|只面向|仅供|禁止|不得选|勿选|不允许|不可选|不能选|限制选课|选课限制|选课条件/;
+const audience = /(?:限|面向|指定|招收|针对|仅对|只对).*(?:专业|学院|校区|年级|学生|本科生|师范生|[男女]生|[0-9]级)|(?:专业|学院|校区|年级|性别)(?:限制|要求|限定)/;
+const prerequisite = /(?:必须|须|需)具备|要求有|(?:须|需|要求|必备).*基础|有.*基础者|先修课/;
+export function artRestriction(item) {
+  const notes = [item?.remark, item?.remarks, item?.xkbz, item?.targetAudience].filter(Boolean);
+  if (!notes.length || !isListedArt(item)) return "";
+  const clauses = notes.map(identity).join(";").split(/[;,。!]/);
+  for (const clause of clauses) {
+    const note = clause.replace(/不限制?|无(?:专业|学院|校区|年级|性别|选课)?限制|面向全校(?:本科)?(?:学生|师生)|无[须需]具备/g, "");
+    if (restricted.test(note) || audience.test(note) || prerequisite.test(note))
+      return "艺术素养课有禁限选、面向对象或基础要求，请手动核对";
+  }
+  return "";
+}
+
 function identities() {
   const codes = new Set(), names = new Set();
   return {
@@ -26,7 +43,7 @@ function identities() {
   };
 }
 
-export function buildNeeds(status, timetable, grades = [], lessons = []) {
+export function buildNeeds(status, timetable, grades = [], lessons = [], previous = []) {
   const nodes = list(status?.nodes);
   const leaves = planLeaves(nodes);
   const eligible = new Set(leaves);
@@ -34,12 +51,13 @@ export function buildNeeds(status, timetable, grades = [], lessons = []) {
   const active = currentTerm();
   const details = new Map(), byName = new Map();
   const calendar = new Map();
+  for (const course of list(previous)) blocked.add(course);
   for (const lesson of list(lessons)) {
+    blocked.add(lesson);
     if (!nameOf(lesson)) continue;
     const name = nameOf(lesson);
     if (!calendar.has(name)) calendar.set(name, new Set());
     calendar.get(name).add(identity(lesson.code));
-    blocked.add(lesson);
   }
   function onCalendar(course) {
     if (!course.termUncertain) return false;
@@ -161,6 +179,8 @@ export function matchNeed(course, needs, mode, groupId = "", kinds = []) {
   const kind = artKind(course);
   const knownArt = kind === "appreciation" || kind === "other";
   if ((knownArt || mode === "art" || mode === "arts") && !general) return reject("仅匹配通识选修课中的艺术素养课");
+  const restriction = artRestriction(course);
+  if (restriction) return reject(restriction);
   if (mode === "custom") return accept();
   if (mode === "art" || mode === "arts") {
     if (!knownArt) return reject("选课手册未确认该课号属于艺术素养");

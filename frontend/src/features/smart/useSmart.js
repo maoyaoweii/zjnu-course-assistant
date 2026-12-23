@@ -6,7 +6,8 @@ import { waitForPlanner } from "./plannerKernel.js";
 import { useAppContext } from "../../app/app-context.jsx";
 import { buildNeeds } from "./needs.js";
 import { state } from "../../app/state.js";
-import { assemble, constraints, defaults, discover, readProfile, signature, submitPlan, sumCredits, validateFilters } from "./engine.js";
+import { manualPool, selectedPlan, manualComplete, canRetryRead } from "./picking.js";
+import { constraints, defaults, discover, readProfile, signature, submitPlan, sumCredits, validateFilters } from "./engine.js";
 
 export const timeLabel = ms => new Date(ms).toLocaleTimeString("zh-CN", {hour12:false});
 const initialFilters = { ...defaults, mode: "plan" };
@@ -29,17 +30,23 @@ export function useSmart() {
   const [progress, setProgress] = useState(null);
   const [diagnostic, setDiagnostic] = useState(null);
   const jobRef = useRef(null);
-  const plan = useMemo(() => scan ? assemble(scan, form, removed) : null, [scan, form, removed]);
+  const [keys,setKeys] = useState([]);
+  const pool = useMemo(() => manualPool(scan, form), [scan, form]);
+  const choices = useMemo(() => pool.filter(r=>keys.includes(r.key)), [pool, keys]);
+  const selected = choices.map(r=>r.key);
+  const plan = useMemo(() => scan ? selectedPlan(scan, form, removed, choices.map(r=>r.key)) : null, [scan, form, removed, choices]);
+  const mark = next => { if (!jobRef.current) setKeys(next); };
   const busy = !!phase;
   function change(patch) {
     if (jobRef.current) return;
     setForm(prev => patch === defaults ? initialFilters : ({...prev, ...patch}));
+    if (Object.keys(patch).some(k=>k!=="duration")) setKeys([]);
     setNote("");
     setError("");
     setDiagnostic(null);
-    if (Object.keys(patch).some(key => !["duration","maxCourses","maxCredits","blockedDays","blockedPeriods","preferredTeacher"].includes(key))) {
+    if (Object.keys(patch).some(key => !["duration","maxCourses","maxCredits","blockedDays","blockedPeriods","preferredTeacher","allowedDays","preferredDay"].includes(key))) {
       setScan(null);
-      if (patch === defaults || "mode" in patch || "kinds" in patch || "groupId" in patch || "audience" in patch) setRemoved([]);
+      if (patch === defaults || "manual" in patch || "mode" in patch || "kinds" in patch || "groupId" in patch || "audience" in patch) setRemoved([]);
     }
   }
   function stop() {
@@ -84,6 +91,8 @@ export function useSmart() {
     try { validateFilters(filters); } catch (e) { return setError(e.message); }
     if (!preview && (!plan || plan.done || scan.partial || signature(state.timetable) !== signature(scan.table)))
       return setError("课表或条件已变化，请重新筛选。");
+    if (!preview && form.manual && !choices.length) return setError("请先勾选要补选的教学班。");
+    if (!preview && !watch && !plan.chosen.length) return setError("没有能立即提交的班。");
     const job = { stop:false, session:account.smartSession, id:scanId(), started:Date.now(),
       mode:preview ? (forceLive ? "fresh" : "preview") : "live", until: watch ? Date.now() + Number(form.duration) * 60000 : Infinity };
     jobRef.current = job;
@@ -135,7 +144,7 @@ export function useSmart() {
     setError("");
     if (preview) {
       setScan(null);
-      if (filters !== form) setForm(filters);
+      if (filters !== form) { setForm(filters); setKeys([]); }
       state.timetableLoading = true;
     } else {
       state.smartRunning = true;
@@ -160,6 +169,7 @@ export function useSmart() {
       const locked = new Set(scan.sections.filter(c => removed.includes(exclusionKey(c))).map(c => c.kchId + "|" + c.classNo));
       let table = scan.table;
       let batch = plan;
+      let failures = 0;
       for (;;) {
         ensure();
         if (batch.chosen.length) {
@@ -170,24 +180,37 @@ export function useSmart() {
         ensure();
         const complete = "已核对选中 " + previous.length + " 门，共 " + sumCredits(previous) + " 学分。";
         const outstanding = buildNeeds(scan.profile.status, table, scan.profile.grades, scan.profile.lessons);
-        const satisfied = constraints(form, outstanding, [], previous).done;
+        const satisfied = constraints(form, outstanding, [], previous).done ||
+          (form.manual && manualComplete(choices, previous));
         if (!watch || batch.done || satisfied || table.currentCredit >= table.maxCredit) {
           setNote(complete + (watch && satisfied ? " 已达到设置的目标，自动补选已结束。" : ""));
           break;
         }
-        const next = Math.min(Date.now() + 60000, job.until);
-        setNote(complete + " 下次检查 " + timeLabel(next) + "，" + timeLabel(job.until) + " 结束。请保持窗口打开。");
+        const next = Math.min(Date.now() + 60000 * 2 ** Math.max(0, failures-1), job.until);
+        if (!failures) setNote(complete + " 下次检查 " + timeLabel(next) + "，" + timeLabel(job.until) + " 结束。请保持窗口打开。");
         await delay(job, Math.max(0, next - Date.now()));
         ensure();
         // Reuse the complete profile, while fetching live enrollment and seats for each new round.
         job.id = scanId();
-        const data = await discover(io, form, categories, scan.profile, previous);
+        let data;
+        // Only transient read errors can be retried. Never repeat a write
+        // after an uncertain response or use a partially loaded catalogue.
+        batch = {chosen:[],done:false};
+        try {
+          data = await discover(io, form, categories, scan.profile, previous);
+          failures = 0;
+        } catch (e) {
+          if (!canRetryRead(e) || ++failures > 3) throw e;
+          const retry = Math.min(Date.now() + 60000 * 2 ** (failures-1), job.until);
+          setNote(complete + " " + failure(e,job.where).message + " 暂停提交，" + timeLabel(retry) + " 再查（" + failures + "/3）。");
+          continue;
+        }
         ensure();
         if (signature(table) !== signature(data.table)) throw Error("本轮已选发生变化，自动补选已停止，请重新核对。");
         table = data.table;
         setGroups(data.needs.groups);
         const exclude = data.sections.filter(c => locked.has(c.kchId + "|" + c.classNo) || removed.includes(exclusionKey(c)));
-        batch = assemble(data, form, exclude.map(c => c.doJxbId), previous);
+        batch = selectedPlan(data, form, exclude.map(c => c.doJxbId), selected, previous);
         if (constraints(form, data.needs, [], previous).done) { setNote(complete + " 已达到设置的目标。"); break; }
       }
     } catch (e) {
@@ -226,6 +249,6 @@ export function useSmart() {
   function discard(id) {
     if (!jobRef.current) setRemoved(v => v.includes(id) ? v.filter(s=>s!==id) : [...v,id]);
   }
-  return { form, change, phase, busy, scan, plan, run, stop, removed, discard, history, groups, error, note, diagnostic, progress };
+  return { form, change, pool, selected, mark, choices, phase, busy, scan, plan, run, stop, removed, discard, history, groups, error, note, diagnostic, progress };
 }
 

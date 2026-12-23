@@ -106,14 +106,14 @@ export function ScanReport({scan,plan,refresh}) {
       <button className="sm-link" onClick={refresh}><RefreshCw/>重新实时查询</button>
     </div>
     {stats.reused > 0 && <p>复用 {stats.reused} 次近期查询。课程目录最多缓存 45 秒，教学班 15 秒。以提交前校验为准。</p>}
-    <details open={!scan.partial && !plan.chosen.length || undefined}>
+    <details open={!scan.includeFull && !scan.partial && !plan.chosen.length || undefined}>
       <summary>查看筛选过程{plan.solver === "rust" ? " · Rust 组合计算" : ""}</summary>
       {!scan.partial && <Sources sources={stats.sources}/>}
       {reasons.length > 0 && <>
         <h3>未入选原因统计</h3>
         {reasons.map(([reason,n])=><div className="sm-reason-line" key={reason}><span>{reason}</span><strong>{n} 条</strong></div>)}
       </>}
-      {stats.pages > 0 && <p>目录只查有余量的课程，助手按教学班的周次和节次核对冲突。课程和教学班分别计数，统计不含教务系统未返回的满班。</p>}
+      {stats.pages > 0 && <p>{scan.includeFull ? "已查询含满班的目录，满班只能等候。" : "目录只查有余量的课程。"}助手按教学班的周次和节次核对冲突。课程和教学班分别计数。</p>}
     </details>
   </div>;
 }

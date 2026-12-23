@@ -1132,6 +1132,8 @@ class JWXTWebService(GrabTaskMixin, ScheduleMixin, GradesMixin, TermMixin, Smart
                     or tuple(self._get_target(category_id)) != catalog.target):
                 raise ValueError("无法核实原筛选结果与教学班的对应关系，请重新筛选。")
         section = self._fresh_smart_class(category_id, code, name, choose_id, stable_id)
+        if "remark" in expected and (section.get("remark") or "") != expected["remark"]:
+            raise ValueError("教学班开课备注已变化，请重新筛选并核对限选要求。")
         if (section["kchId"] != code or section["courseName"] != name
                 or (stable_id and section["jxbId"] != stable_id)
                 or (not stable_id and section["doJxbId"] != choose_id)

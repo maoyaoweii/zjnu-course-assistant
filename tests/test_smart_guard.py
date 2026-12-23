@@ -91,6 +91,10 @@ class SmartGuardTests(unittest.TestCase):
         core.execute_choose.assert_called_once()
         core.execute_withdraw.assert_not_called()
 
+    def test_changed_eligibility_note_blocks_submission(self):
+        self.section["xkbz"] = "仅限指定专业"
+        self.blocked(smartSelection=self.expected | {"remark": ""})
+
     def test_invalid_preview_fields_block_before_submit(self):
         for patch_data in (None, False, {}, {"session":"old"}, self.expected | {"enrolled":"X"},
                            self.expected | {"teacherName":None}, self.expected | {"session":None},
