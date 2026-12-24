@@ -17,7 +17,7 @@ from pathlib import Path
 DESKTOP = Path(__file__).resolve().parent
 ROOT = DESKTOP.parent
 NAME = "浙师大综合教务助手.exe"
-VERSION = "2.7.0"
+VERSION = "2.9.0"
 RELEASE = f"浙师大综合教务助手-{VERSION}.exe"
 SDK_VERSION = "1.0.3351.48"
 SDK_SHA256 = "ad98e9d951361e62b6edc137273ec1787242c5c28539c1a101f98a1e07d060f9"
@@ -146,12 +146,16 @@ def bundle(work, runtime, modules):
         archive.write(DESKTOP / "service.py", "service.py")
         for name in ["__init__", "core", "web/__init__", "web/grab", "web/grades",
                      "web/schedule", "web/server", "web/service", "web/term", "web/handbook",
-                     "web/smart_read"]:
+                     "web/smart_read", "web/plan_files", "web/affairs", "web/affairs_personal", "web/award_lookup",
+                     "web/cas_client", "web/session_store", "web/awards", "web/ai_chat", "web/chat_response",
+                     "web/assistant", "web/ehall_catalog", "web/yzt_ai", "web/campus", "web/campus_data", "web/campus_growth", "web/campus_source"]:
             path = "jwxt/" + name + ".py"
             archive.write(ROOT / path, path)
 
 
 def audit(archive):
+    if len(archive.namelist()) != len(set(archive.namelist())):
+        raise ValueError("Duplicate entry in desktop archive")
     forbidden = re.compile(
         r"(^|/)(?:\.git|\.venv|__pycache__|\.jwxt_credentials[^/]*|node_modules|docs|tests?)(?:/|$)"
         r"|\.(?:pyc|pyo|har|log|map|pdb|bak)$", re.I

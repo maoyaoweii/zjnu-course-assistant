@@ -1,0 +1,60 @@
+.cp-dialog .cg-launch, .cp-dialog .cg-cards { display:grid; gap:12px; grid-template-columns:repeat(4,minmax(0,1fr)); margin:14px 0 }
+.cp-dialog .cg-launch button, .cp-dialog button.cg-card {
+  border:1px solid #2b4054; background:#132233; padding:13px 16px; text-align:left;
+  border-radius:13px; gap:12px; justify-content:flex-start; min-width:0
+}
+.cg-launch svg:first-child { color:#83e8cf }
+.cg-launch button:nth-child(2) svg:first-child { color:#9bc7ff }
+.cg-launch button:nth-child(3) svg:first-child { color:#ffda95 }
+.cg-launch button:nth-child(4) svg:first-child { color:#cbbeff }
+.cg-launch strong,.cg-launch small { display:block }
+.cg-launch small { font-size:12px; color:var(--cp-dim); margin-top:3px }
+.cg-launch svg:last-child { margin-left:auto; color:#7e9cb1 }
+.cp-dialog .cg-launch button[aria-pressed=true],.cp-dialog .cg-launch button:hover,.cp-dialog button.cg-card:hover { border-color:#3e8279; background:#18363c }
+.cg-title,.cg-ranges,.cg-links { display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-block:15px }
+.cg-title h2 { font-size:19px }
+.cp-dialog .cg-title button,.cp-dialog .cg-ranges button,.cp-dialog button.cg-start {
+  color:var(--cp-teal); font-size:13px; font-weight:550; background:#153034; border:1px solid #26534e; border-radius:8px;
+  padding:7px 13px
+}
+.cp-dialog .cg-ranges button { color:#c3d5e5; border-color:var(--cp-line); background:#17273a }
+.cp-dialog .cg-ranges button[aria-pressed=true] { background:var(--cp-teal); color:#0b302d }
+.cp-dialog .cg-ranges input { margin-left:auto; font-size:14px; height:38px; padding:7px 14px; border:1px solid #364b5e; border-radius:9px; background:#101e2d; width:min(260px,100%) }
+.cp-dialog .cg-links :is(button,a) { color:var(--cp-teal); font-size:13px; text-align:left }
+.cp-dialog .cg-links { gap:10px 22px; line-height:1.8 }
+.cp-dialog .cg-links :is(button,a):hover { text-decoration:underline }
+.cp-dialog .cg-cards { grid-template-columns:repeat(2,minmax(0,1fr)); align-items:stretch }
+.cp-dialog button.cg-card { flex-direction:column; align-items:stretch; padding:18px; gap:8px; line-height:1.7; white-space:normal }
+.cg-card strong { font-size:16px; display:flex; gap:10px; align-items:center; justify-content:space-between }
+.cg-card strong svg { color:var(--cp-teal) }
+.cg-card small,.cg-caption { color:var(--cp-dim); font-size:13px }
+.cg-card span { font-size:14px; color:#cfdeeb }
+.cg-card .cg-history-label { margin-top:auto; padding-top:5px; font-variant-numeric:tabular-nums }
+.cg-card em,.cg-card b { color:#ffda9b; background:#342e24; font-size:13px; font-style:normal; font-weight:500; padding:7px 11px; border-radius:8px }
+.cg-card b { color:#97edda; background:#113937; margin-top:auto }
+.cp-dialog .cg-start { margin:12px 0 }
+.cp-dialog .cp-date a { color:#8fe8d4; flex:none }
+.cp-dialog .cb-tool p { margin-top:8px; font-size:13px; color:#b2c7db }
+.cp-dialog .cb-tool .cb-hint { color:#f2d399 }
+.cp-dialog .cb-tool .cb-head button { font-size:13px }
+.cp-dialog .cb-tool input[type=checkbox] { appearance:auto }
+@media(max-width:930px) {
+ .cp-dialog .cg-launch { grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px }
+ .cp-dialog .cg-ranges input { width:100%; font-size:16px }
+}
+@media(max-width:680px) {
+ .cp-dialog .cg-cards { grid-template-columns:1fr }
+ .cp-dialog .cg-launch button { padding:10px 12px; gap:8px; border-radius:10px }
+ .cg-launch svg:first-child { width:17px }
+ .cg-launch svg:last-child { display:none }
+ .cg-launch small { font-size:11px }
+ .cp-dialog .cg-ranges { gap:6px }
+ .cp-dialog .cg-ranges button { flex:auto; padding-inline:5px; font-size:12px; justify-content:center }
+ .cp-dialog .cg-links { gap:10px 13px }
+ .cp-dialog button.cg-card { padding:13px }
+ .cp-dialog .cb-tool .cb-inputs :is(select,input) { font-size:16px }
+}
+@media(max-width:359px) {
+ .cp-dialog .cg-launch button { font-size:13px; padding:11px 6px; gap:5px; justify-content:center }
+ .cg-launch small { display:none }
+}

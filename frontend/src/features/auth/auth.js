@@ -1,4 +1,5 @@
 import { apiGet, apiPost } from "../../api/client.js";
+import { loginFeedback } from "./loginFeedback.js";
 import { clearAccountWorkspace } from "../../app/state.js";
 
 export const LOGIN_URL = "https://jwxt.zjnu.edu.cn";
@@ -96,9 +97,7 @@ export function createAuthFeature({ state, getApp }) {
       clearAccountWorkspace(state);
       window.location.reload();
     } catch (error) {
-      state.auth.loginStatus = error instanceof TypeError || error instanceof SyntaxError
-        ? "无法连接本机服务，请检查助手是否正在运行。"
-        : error.message || "登录失败，请稍后重试。";
+      state.auth.loginStatus = loginFeedback(error);
       state.auth.busy = false;
     }
   }

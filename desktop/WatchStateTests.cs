@@ -112,6 +112,19 @@ internal static class WatchStateTests
         })
             Check(watch.Receive(Home, source, "zjnu-watch:active", 0) == WatchState.Action.None,
                   "rejected source");
+        const string hall = "https://ehall.zjnu.edu.cn/appShow?appId=7394603407121063";
+        Check(WatchState.IsCampusLink(hall) &&
+              !WatchState.IsCampusLink(hall + "&next=elsewhere") &&
+              !WatchState.IsCampusLink(hall + "#x") &&
+              !WatchState.IsCampusLink(hall.Replace("ehall.", "other.")), "explicit service links");
+        Check(WatchState.IsCampusLink("https://jwc.zjnu.edu.cn/xkgl/list.htm") &&
+              WatchState.IsCampusLink("https://info.zjnu.edu.cn/") &&
+              WatchState.IsCampusLink("https://wdxy.zjnu.edu.cn/_upload/files/test.pdf#page=5") &&
+              !WatchState.IsCampusLink("https://info.zjnu.edu.cn.evil.example/page.htm") &&
+              !WatchState.IsCampusLink("https://info.zjnu.edu.cn@evil.example/page.htm") &&
+              !WatchState.IsCampusLink("http://info.zjnu.edu.cn/") &&
+              !WatchState.IsCampusLink("file:///test") &&
+              !WatchState.IsCampusLink("https://info.zjnu.edu.cn/?go=evil"), "public campus links");
         Check(watch.Receive(Home, Home, "zjnu-watch:hide", 0) == WatchState.Action.None,
               "idle window cannot be hidden");
         Check(watch.Receive(Home, Home, "zjnu-watch:active ", 0) == WatchState.Action.None,

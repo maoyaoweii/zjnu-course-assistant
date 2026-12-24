@@ -149,7 +149,7 @@ export function TermView() {
         </div>
       </div>
       <div className={"term-summary" + (exams ? "" : " term-published")}>
-        <span>{exams ? "考试时间、地点和座位请以教务系统最新通知为准。" : "教务系统已发布的课表 · 选课结果请看「本轮已选」"}</span>
+        <span>{exams ? "考试时间、地点和座位请以教务系统最新通知为准。" : "教务已发布课表 · 本轮选课结果见「本轮已选」"}</span>
         {data && <span>{data.fromCache ? "缓存于" : "更新于"} {new Date(data.updatedAt * 1000).toLocaleString("zh-CN", { hour12: false, timeZone: "Asia/Shanghai" })}</span>}
       </div>
       {error && <p role="alert" className="term-notice">{error}{data && " 仍显示上次查询结果。"}</p>}

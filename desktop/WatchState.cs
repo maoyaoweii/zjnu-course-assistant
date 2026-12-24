@@ -43,6 +43,21 @@ internal sealed class WatchState
             (url == home || url.StartsWith(home + "#", StringComparison.Ordinal));
     }
 
+    // External links never navigate the embedded browser away from the local service.
+    public static bool IsCampusLink(string url)
+    {
+        if (url == "https://www.gqt.org.cn/xxgk/tngz_gfxwj/other_tngz/202308/t20230818_792869.htm" ||
+            url == "https://www.12371.cn/2026/05/18/ARTI1779102179030620.shtml") return true;
+        if (url != null && Regex.IsMatch(url, @"\Ahttps://xsfw\.zjnu\.edu\.cn/xsfw/sys/(xshdapp|rychapp|zhcptybbapp|jxjapp|xszhcxapp)/\*default/index\.do\z")) return true;
+        if (url != null && Regex.IsMatch(url, @"\Ahttps://ehall\.zjnu\.edu\.cn/appShow\?appId=[0-9]{16}\z")) return true;
+        if (url == "https://yzt.zjnu.edu.cn/application" || url == "https://ehall.zjnu.edu.cn/new/indexzjnu.html") return true;
+        Uri uri;
+        if (String.IsNullOrEmpty(url) || url.Length > 1024 ||
+            !Regex.IsMatch(url, @"\Ahttps://(jwc|wdxy|info|my|sxxy|tiwei|hcxy|xsc)\.zjnu\.edu\.cn/[a-zA-Z0-9_./-]*(?:#page=[0-9]+)?\z") ||
+            !Uri.TryCreate(url, UriKind.Absolute, out uri) || url != uri.AbsoluteUri) return false;
+        return uri.Scheme == Uri.UriSchemeHttps && uri.IsDefaultPort && uri.UserInfo.Length == 0;
+    }
+
     private bool Fresh(long nowMs)
     {
         return CanHide && nowMs >= lastBeat && nowMs - lastBeat < TimeoutMs;

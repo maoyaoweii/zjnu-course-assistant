@@ -1,4 +1,8 @@
+import { useEffect, useRef } from "react";
+import { attachMotion } from "../shared/cardMotion.js";
+import { CampusMark } from "./CampusMark.jsx";
 import { HandbookButton } from "../features/handbook/Handbook.jsx";
+import { CampusButton } from "./CampusRoute.jsx";
 import { useSnapshot } from "valtio";
 import { useAppContext } from "../app/app-context.jsx";
 import { state } from "../app/state.js";
@@ -7,25 +11,29 @@ import { Menu, MenuTrigger, MenuPopup, MenuItem, MenuSeparator } from "../compon
 import { Tabs, TabsList, TabsTab } from "../components/ui/tabs";
 import { WorkspaceTabs } from "../features/tree/WorkspaceTabs.jsx";
 import { RightPane } from "./RightPane.jsx";
-import { Sparkles, LibraryBig, LayoutDashboard, BookOpenCheck, NotebookTabs, CalendarDays, ChevronDown, CircleUserRound, FolderTree, GraduationCap, LogOut, PanelRightClose, PanelRightOpen, Repeat, Wand2 } from "lucide-react";
+import { LayoutGrid, Bot, Award, Info, FileText, Sparkles, LayoutDashboard, BookOpenCheck, NotebookTabs, CalendarDays, ChevronDown, CircleUserRound, FolderTree, GraduationCap, LogOut, PanelRightClose, PanelRightOpen, Repeat, Wand2 } from "lucide-react";
 
 export function AppShell() {
   const app = useAppContext();
   const snap = useSnapshot(state);
-  if (!snap.bootstrap?.authenticated) return null;
+  const pane = useRef(null);
+  const mounted = !!snap.bootstrap?.authenticated;
+  useEffect(() => mounted ? attachMotion(pane.current) : undefined, [mounted, snap.activeTab]);
+  if (!mounted) return null;
 
   return (
     <div className="app-shell h-dvh overflow-hidden" inert={snap.auth.loginVisible || snap.auth.busy}>
       <div className="main-layout h-dvh overflow-hidden">
-        <main className="left-pane min-h-0 overflow-hidden flex flex-col h-full gap-0 p-0 bg-card border-r border-border">
+        <main ref={pane} className="left-pane min-h-0 overflow-hidden flex flex-col h-full gap-0 p-0 bg-card border-r border-border">
           <Tabs className="portal-tabs flex-1 min-h-0" value={snap.activeTab} onValueChange={(v) => app.tree.switchTab(v)}>
             <header className="portal-heading">
               <div className="portal-brand">
-                <span><LibraryBig size={20} aria-hidden="true" /></span>
+                <CampusMark />
                 <strong>浙师大综合教务助手</strong>
                 <small>本地版</small>
               </div>
               <div className="workspace-controls flex items-center gap-1 py-[3px] px-1.5">
+                <CampusButton />
                 <HandbookButton />
                 <Menu>
                   <MenuTrigger
@@ -51,13 +59,18 @@ export function AppShell() {
               <TabsTab value="home"><LayoutDashboard />总览</TabsTab>
               <TabsTab value="term"><CalendarDays />课表与考试</TabsTab>
               <TabsTab value="grades"><BookOpenCheck />成绩查询</TabsTab>
+              <TabsTab value="planfiles"><FileText />教务文件</TabsTab>
               <TabsTab value="academic"><GraduationCap />学业情况</TabsTab>
+              <TabsTab value="affairs"><Info />信息中心</TabsTab>
+              <TabsTab value="awards"><Award />评优评先</TabsTab>
+              <TabsTab value="ehall"><LayoutGrid />一站式</TabsTab>
+              <TabsTab value="assistant"><Bot />AI 导员</TabsTab>
               <TabsTab value="smart" className={snap.smartRunning ? "smart-live" : ""}><Sparkles />{snap.smartRunning ? "补选中" : "智能补选"}</TabsTab>
               <TabsTab value="tree"><FolderTree />选课中心</TabsTab>
               <TabsTab value="timetable"><NotebookTabs />本轮已选</TabsTab>
               <TabsTab value="schedule"><Wand2 />自动排课</TabsTab>
             </TabsList>
-            {snap.bootstrap.loadWarning && snap.timetableNeedsRefresh && (
+            {snap.bootstrap.loadWarning && !snap.timetable?.readonly && snap.timetableNeedsRefresh && (
               <div role="alert" className="flex items-center gap-3 border-b border-border bg-warning/10 px-3 py-2 text-sm text-warning-foreground">
                 <span className="flex-1">{snap.bootstrap.loadWarning}</span>
                 <Button variant="outline" size="sm" disabled={snap.timetableLoading || snap.refreshingCategories} onClick={() => {

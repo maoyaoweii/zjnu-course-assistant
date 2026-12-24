@@ -1,0 +1,54 @@
+.as-view{display:flex;flex-direction:column;min-height:0;flex:1;overflow:hidden;width:100%;max-width:1160px;margin-inline:auto}
+.as-head,.as-head h2,.as-connection,.as-connection :is(button,a),.as-actions,.as-input-row,.as-pending,.as-prompts{display:flex;gap:9px;align-items:center}
+.as-head,.as-connection,.as-prompts,.as-actions{flex-wrap:wrap}
+.as-head{justify-content:space-between}
+.as-head h2{font-size:clamp(18px,2.25cqw,25px);font-weight:650}
+.as-head h2 svg,.as-empty>svg{color:#8fbcff}
+.as-sub,.as-empty p,.as-bubble small,.as-pending{color:#adc2df;font-size:12.5px;line-height:1.65;margin:5px 0 0}
+.as-connection{border-radius:13px;border:1px solid #334d6e;padding:10px 15px;gap:9px 21px;background:linear-gradient(140deg,#192f4c,#10233e);font-size:12.5px}
+.as-connection span{display:flex;align-items:center;gap:9px;margin-right:auto}
+.as-connection span::before{content:"";height:8px;width:8px;border-radius:50%;background:#f9bf6e;box-shadow:0 0 9px #cea24e6b}
+.as-connection span.connected::before{background:#56d5b9;box-shadow:0 0 9px #56d5b96b}
+.as-connection :is(button,a),.as-prompts button,.as-bubble button{cursor:pointer;color:#a7cfff}
+.as-connection :is(button,a):hover,.as-prompts button:hover,.as-bubble button:hover{color:#fff}
+.as-connection button:disabled{opacity:.6;cursor:default}
+.as-version{color:#ffda95;font-size:12px;line-height:1.6}
+.as-list{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:16px;padding:6px 5px 14px;scrollbar-gutter:stable}
+.as-empty{margin:auto;text-align:center;padding:14px 0}
+.as-empty>svg{margin:auto}
+.as-empty h3{margin-top:12px;font-size:20px;font-weight:600}
+.as-prompts{margin-top:20px;justify-content:center}
+.as-prompts.follow-ups{margin:0 0 0 41px;justify-content:flex-start}
+.as-prompts.follow-ups button{font-size:12px;padding:5px 10px}
+.as-prompts button,.as-bubble button{background:#173657;border:1px solid #34557d;border-radius:10px;font-size:13px;padding:7px 11px;line-height:1.4}
+.as-msg{display:flex;gap:10px;align-items:flex-start}
+.as-msg.user{justify-content:flex-end}
+.as-avatar{width:31px;height:31px;border-radius:11px;background:linear-gradient(145deg,#376bc5,#164987);color:#fff;box-shadow:inset 0 1px 1px #bedbff66,0 3px 0 #0f2854;display:grid;place-items:center;flex:none}
+.as-bubble{max-width:min(86%,780px);border-radius:15px;padding:11px 16px;font-size:14px;line-height:1.8;overflow-wrap:anywhere}
+.as-text{white-space:pre-wrap}
+.as-msg.bot .as-bubble{background:#152942;border:1px solid #2f4a6b;border-top-left-radius:5px}
+.as-msg.user .as-bubble{background:linear-gradient(145deg,#3473db,#1c54bd);border:1px solid #578ff6;color:white;border-top-right-radius:5px}
+.as-msg.failed .as-bubble{background:#292a35;border-color:#6e5537;color:#ffe0aa}
+.as-bubble .as-actions{margin-top:9px}
+.as-bubble small{display:block}
+.as-input-row{flex:none;border-radius:16px;background:#101f36;box-shadow:0 7px 18px -8px #020c21;border:1px solid #3a597f;padding:8px}
+.as-input-row:focus-within{border-color:#7eb4ff;box-shadow:0 0 0 2px #538bf633}
+.as-input{flex:1;min-width:0;padding:6px 10px;background:transparent;outline:none;font-size:14px;line-height:1.6;resize:vertical;max-height:25vh}
+.as-mode,.as-mode label{display:flex;align-items:center;flex-wrap:wrap;gap:5px 10px}
+.as-mode{color:#a8bfdb;font-size:12px;line-height:1.65}
+.as-mode label{color:#dbebff;cursor:pointer;gap:6px}
+.as-mode input{accent-color:#478ffd}
+.as-mode button{color:#95caff;cursor:pointer}
+.as-mode button:disabled{opacity:.55;cursor:default}
+.as-view :is(a,button):focus-visible{outline:2px solid #76b7ff;outline-offset:2px}
+@container workspace (max-width:660px){
+ .portal-tabs .as-view{gap:9px;padding:12px}
+ .as-connection{padding:8px 11px;gap:5px 12px;font-size:12px}
+ .as-connection span{flex-basis:100%}
+ .as-head{gap:5px}
+ .as-sub,.as-prompts button,.as-bubble button{font-size:12px}
+ .as-empty h3{font-size:17px}
+ .as-bubble{font-size:13px;padding:9px 12px}
+ .as-input{padding-inline:3px;font-size:13px}
+}
+@media(max-height:620px){.as-head .as-sub,.as-empty>svg{display:none}.as-head h2{font-size:16px}.as-view{overflow:auto}.as-list{min-height:110px}}

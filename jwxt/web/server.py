@@ -1,8 +1,10 @@
 import json
+import math
 import os
 import queue
 import select
 import socket
+import threading
 import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -10,7 +12,20 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from jwxt import core
+from jwxt.web.campus import CampusStore
 from jwxt.web.handbook import HandbookError, HandbookStore
+from jwxt.web.plan_files import PlanFileError, PlanFileStore
+from jwxt.web import awards as awards_rules
+from jwxt.web import award_lookup
+from jwxt.web.affairs import AffairsError, AffairsStore
+from jwxt.web.affairs_personal import PersonalStore
+from jwxt.web.cas_client import CasClient
+from jwxt.web.session_store import SESSION_STORE
+from jwxt.web.ai_chat import ChatbotClient
+from jwxt.web import assistant as assistant_rules
+from jwxt.web.campus_data import DATES as CAMPUS_DATES
+from jwxt.web.ehall_catalog import EhallCatalog
+from jwxt.web.yzt_ai import YztAiCatalog
 from jwxt.web.service import JWXTWebService, SmartPreflightError
 from jwxt.web.smart_read import SmartReadError
 
@@ -20,8 +35,124 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 HOST = "127.0.0.1"
 PORT = 8765
 SERVICE = JWXTWebService()
+try:
+    SERVICE.restore_saved_session()
+except Exception:
+    pass
 _HANDBOOK_BASE = os.environ.get("LOCALAPPDATA") or os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
 HANDBOOKS = HandbookStore(os.environ.get("ZJNU_HANDBOOK_DIR") or Path(_HANDBOOK_BASE) / "ZJNUAssistant" / "handbooks")
+CAMPUS = CampusStore(os.environ.get("ZJNU_CAMPUS_DIR") or Path(_HANDBOOK_BASE) / "ZJNUAssistant" / "campus",
+                     offline=os.environ.get("ZJNU_CAMPUS_OFFLINE") == "1")
+PLAN_FILES = PlanFileStore()
+AFFAIRS = AffairsStore()
+PERSONAL = PersonalStore()
+EHALL = EhallCatalog()
+YZT_AI = YztAiCatalog()
+CAS = None
+CAS_OWNER = ""
+CAS_LOCK = threading.RLock()
+CAS_THROTTLE = {"last": 0.0, "count": 0, "cooldown_until": 0.0}
+CAS_MIN_INTERVAL = 8
+CAS_MAX_TRIES = 3  # Local stop, not a claim about the school's lockout threshold.
+CAS_COOLDOWN = 600
+AI = ChatbotClient()
+
+
+def _clear_cas():
+    global CAS, AI, CAS_OWNER
+    PERSONAL.set_session(None)
+    if CAS is not None:
+        CAS.s.close()
+    CAS = None
+    CAS_OWNER = ""
+    AI = ChatbotClient()
+    SESSION_STORE.clear("cas")
+    SESSION_STORE.clear("ai")
+
+
+def _restore_saved_cas():
+    global CAS, CAS_OWNER
+    data = SESSION_STORE.get("cas") or {}
+    # Unscoped legacy entries cannot be attributed to the user at this desk.
+    if (not isinstance(data, dict) or not core.is_authenticated or not core.STUDENT_NUMBER
+            or data.get("owner") != core.STUDENT_NUMBER):
+        return
+    if data.get("cookies"):
+        client = CasClient()
+        SESSION_STORE.restore_cookies(client.s.cookies, data["cookies"])
+        if client.s.cookies:
+            client.phase = "restored"  # Restored cookies are not evidence of a working service.
+            CAS = client
+            CAS_OWNER = str(data.get("owner") or "")
+
+
+_restore_saved_cas()
+
+
+def _cas_status():
+    with CAS_LOCK:
+        state = CAS.status() if CAS else {"state": "idle", "loggedIn": False, "flow": ""}
+        state["cooldownLeft"] = max(0, math.ceil(CAS_THROTTLE["cooldown_until"] - time.monotonic()))
+        return state
+
+
+def _cas_action(path, payload):
+    global CAS, CAS_OWNER
+    with CAS_LOCK:
+        if not core.is_authenticated:
+            return {"state": "error", "message": "请先登录教务。"}
+        now = time.monotonic()
+        status = _cas_status()
+        if payload.get("flow", "") != status["flow"]:
+            return {**status, "message": "认证页面已变化，已刷新状态，未提交。"}
+        if path == "/api/cas/reset":
+            _clear_cas()
+            return {**_cas_status(), "message": "已清除本机学工和 AI 会话。"}
+        if path == "/api/cas/check" and CAS:
+            result = CAS.check()
+        elif status["cooldownLeft"]:
+            return {**status, "message": "本机保护已启用，请等待冷却结束。"}
+        elif path == "/api/cas/login":
+            if CAS is not None and CAS.phase != "error":
+                return {**status, "message": "已有认证流程，未重复提交密码。"}
+            username = str(payload.get("username") or "").strip()
+            password = payload.get("password")
+            if not username or not isinstance(password, str) or not password:
+                return {**status, "message": "请填写学号和密码。"}
+            if core.STUDENT_NUMBER and username != core.STUDENT_NUMBER:
+                return {**status, "message": "请使用与当前教务会话相同的学号。"}
+            if now - CAS_THROTTLE["last"] < CAS_MIN_INTERVAL:
+                return {**status, "message": "两次操作过近，已阻止重复登录。"}
+            CAS_THROTTLE["last"] = now
+            _clear_cas()
+            CAS = CasClient()
+            result = CAS.start(username, password)
+            if result["state"] == "error" and CAS.trace.get("stage") == "password":
+                CAS_THROTTLE["count"] += 1
+        elif CAS and path == "/api/cas/sms":
+            result = CAS.send_sms(payload.get("method"))
+        elif CAS and path == "/api/cas/verify":
+            issued = CAS.sent
+            result = CAS.verify_code(payload.get("code"), payload.get("challenge"))
+            if issued and not CAS.sent and CAS.trace.get("mfaResult") == "rejected":
+                CAS_THROTTLE["count"] += 1
+        else:
+            return {**status, "message": "请先在当前页面登录。"}
+        if CAS.phase == "ok" and result.get("loggedIn"):
+            CAS_OWNER = str(core.STUDENT_NUMBER or "")
+            PERSONAL.set_session(CAS, str(core.STUDENT_NUMBER or ""))
+            CAS_THROTTLE["count"] = 0
+            if core.STUDENT_NUMBER:
+                SESSION_STORE.set("cas", {
+                    "owner": core.STUDENT_NUMBER,
+                    "cookies": SESSION_STORE.dump_cookies(CAS.s.cookies),
+                    "savedAt": int(time.time()),
+                })
+        if CAS_THROTTLE["count"] >= CAS_MAX_TRIES:
+            CAS_THROTTLE.update(count=0, cooldown_until=time.monotonic() + CAS_COOLDOWN)
+        # Never log the request, response body, exception text, user ID, URLs or flow handles.
+        SERVICE._log_business("一站通 · %s · %s" % (CAS.phase, CAS.trace.get("stage", "idle")))
+        return {**_cas_status(), "message": result.get("message", "")}
 
 
 class RequestHandler(BaseHTTPRequestHandler):
@@ -111,6 +242,12 @@ class RequestHandler(BaseHTTPRequestHandler):
     def _handle_api_get(self, parsed):
         try:
             query = parse_qs(parsed.query)
+            if parsed.path in {"/api/campus", "/api/campus/status"}:
+                self._write_json(CAMPUS.snapshot(brief=parsed.path.endswith("/status")))
+                return
+            if parsed.path == "/api/campus/saved":
+                self._write_json(CAMPUS.saved())
+                return
             if parsed.path in {"/api/handbooks", "/api/handbooks/pdf"}:
                 try:
                     if parsed.path == "/api/handbooks":
@@ -130,6 +267,81 @@ class RequestHandler(BaseHTTPRequestHandler):
                         self.wfile.write(pdf)
                 except HandbookError as exc:
                     self._write_json({"error": str(exc), "code": "handbook_error"}, 503)
+                return
+            if parsed.path in {"/api/plan-files", "/api/plan-files/detail"}:
+                try:
+                    if parsed.path == "/api/plan-files":
+                        self._write_json(PLAN_FILES.list(refresh=query.get("refresh") == ["1"]))
+                    else:
+                        keys = query.get("id", [])
+                        if len(keys) != 1:
+                            self._write_json({"error": "请选择有效的文件。"}, 400)
+                            return
+                        self._write_json(PLAN_FILES.detail(keys[0]))
+                except PlanFileError as exc:
+                    self._write_json({"error": str(exc), "code": "plan_file_error"}, 503)
+                return
+            if parsed.path == "/api/affairs/personal/catalog":
+                self._write_json(PERSONAL.catalog())
+                return
+            if parsed.path == "/api/affairs/personal":
+                if not core.is_authenticated:
+                    self._write_json({"error": "尚未登录教务，无法读取学工个人数据", "code": "unauthorized"}, 401)
+                    return
+                with CAS_LOCK:
+                    cas = CAS
+                    owner = str(core.STUDENT_NUMBER or "")
+                    generation = SERVICE._smart_session
+                    if cas and cas.phase == "ok" and (not owner or owner != CAS_OWNER):
+                        self._write_json({"error": "请重新确认当前账号的统一认证状态。"}, 409)
+                        return
+                force = query.get("refresh", ["0"])[0] == "1"
+                # 网络读取在 CAS_LOCK 之外进行，避免慢接口阻塞其它功能。
+                report = PERSONAL.read_all(force=force, session=cas, owner=owner)
+                with CAS_LOCK:
+                    if (cas is not CAS or not core.is_authenticated or generation != SERVICE._smart_session
+                            or owner != str(core.STUDENT_NUMBER or "")):
+                        self._write_json({"error": "账号或会话已变化，学工记录已丢弃。"}, 409)
+                        return
+                    self._write_json(report)
+                return
+            if parsed.path == "/api/affairs":
+                try:
+                    self._write_json(AFFAIRS.list(refresh=query.get("refresh") == ["1"]))
+                except AffairsError as exc:
+                    self._write_json({"error": str(exc), "code": "affairs_error"}, 503)
+                return
+            if parsed.path == "/api/awards/auto-profile":
+                if not core.is_authenticated:
+                    self._write_json({"error": "请先登录教务，自动填充需要读取你的学业数据", "code": "unauthorized"}, 401)
+                    return
+                self._read_result(parsed.path, SERVICE.awards_auto_profile)
+                return
+            if parsed.path == "/api/cas/status":
+                self._write_json(_cas_status() if core.is_authenticated else {"state": "idle", "loggedIn": False})
+                return
+            if parsed.path == "/api/yzt-ai-apps":
+                self._write_json(YZT_AI.catalog(refresh=query.get("refresh", ["0"])[0] == "1"))
+                return
+            if parsed.path == "/api/ai/status":
+                with CAS_LOCK:
+                    phase = CAS.phase if core.is_authenticated and CAS else "idle"
+                    self._write_json({"loggedIn": bool(core.is_authenticated and AI.token),
+                                      "hasCas": phase in ("ok", "pending"),
+                                      "configured": AI.configured,
+                                      "casState": phase, "chatVersion": 2})
+                return
+            if parsed.path == "/api/ehall/catalog":
+                self._write_json(EHALL.catalog(refresh=query.get("refresh", ["0"])[0] == "1"))
+                return
+            if parsed.path == "/api/form-profile":
+                self._read_result(parsed.path, SERVICE.form_profile)
+                return
+            if parsed.path == "/api/awards":
+                self._write_json(awards_rules.snapshot())
+                return
+            if parsed.path == "/api/my-plan":
+                self._read_result(parsed.path, SERVICE.my_plan)
                 return
             if parsed.path == "/api/bootstrap":
                 self._write_json(SERVICE.bootstrap())
@@ -187,7 +399,7 @@ class RequestHandler(BaseHTTPRequestHandler):
                 return
             if parsed.path == "/api/timetable":
                 refresh = query.get("refresh", ["0"])[0] == "1"
-                self._read_result(parsed.path, SERVICE.fetch_timetable, refresh=refresh)
+                self._read_result(parsed.path, SERVICE.timetable_for_display, refresh=refresh)
                 return
             if parsed.path == "/api/academic-gpa-detail":
                 self._write_json(SERVICE.fetch_academic_gpa_detail())
@@ -243,14 +455,121 @@ class RequestHandler(BaseHTTPRequestHandler):
     def _handle_api_post(self, parsed):
         try:
             payload = self._read_json()
+            if parsed.path == "/api/ai/chat":
+                message = str(payload.get("message") or "").strip()
+                conv = str(payload.get("conversationId") or "")
+                if not message:
+                    self._write_json({"state": "error", "reply": "", "message": "请输入内容。"}, 400); return
+                with CAS_LOCK:
+                    if not core.is_authenticated:
+                        self._write_json({"state": "need_login", "message": "请先登录教务。"})
+                        return
+                    client = AI
+                    owner = core.STUDENT_NUMBER
+                    generation = SERVICE._smart_session
+                    if not client.token:
+                        if not client.configured:
+                            self._write_json({"state": "error", "code": "ai_unconfigured",
+                                              "message": "本机未配置校方 AI 接口，请使用学校 AI 官网。问题未发送。"})
+                            return
+                        if not CAS or CAS.phase not in ("ok", "pending"):
+                            self._write_json({"state": "need_login", "code": "cas_required",
+                                              "message": "请先到信息中心确认统一认证状态，问题尚未发送。"})
+                            return
+                        if not client.obtain_token(CAS):
+                            self._write_json({"state": "error", "code": "ai_connect",
+                                              "message": "未能连接学校 AI。请先检查信息中心的认证状态，问题尚未发送。"})
+                            return
+                result = client.chat(message, conv)
+                with CAS_LOCK:
+                    if (client is not AI or not core.is_authenticated or owner != core.STUDENT_NUMBER
+                            or generation != SERVICE._smart_session):
+                        self._write_json({"state": "need_login", "code": "account_changed",
+                                          "message": "当前账号或认证已变化，已丢弃上一次的回复。"})
+                        return
+                    self._write_json(result)
+                return
+            if parsed.path == "/api/assistant/chat":
+                message = str(payload.get("message") or "").strip()
+                authed = bool(core.is_authenticated)
+                summary = None
+                if authed:
+                    try:
+                        summary = (SERVICE.fetch_academic_status(refresh=False, tree_only=True) or {}).get("summary") or {}
+                    except Exception:
+                        summary = None
+                try:
+                    catalog = EHALL.catalog()
+                except Exception:
+                    catalog = None
+                self._write_json(assistant_rules.answer(message, authed=authed, summary=summary, catalog=catalog, dates=CAMPUS_DATES))
+                return
+            if parsed.path in {"/api/cas/login", "/api/cas/sms", "/api/cas/verify",
+                               "/api/cas/check", "/api/cas/reset"}:
+                try:
+                    result = _cas_action(parsed.path, payload)
+                except Exception:
+                    result = {**_cas_status(), "message": "认证结果未确认，请先检查状态，请勿重复提交。"}
+                self._write_json(result)
+                return
+            if parsed.path == "/api/awards/mine":
+                if payload:
+                    self._write_json({"error": "只能核对当前登录账号，无需填写其他信息。"}, 400)
+                    return
+                with SERVICE.lock:
+                    if not core.is_authenticated or not core.STUDENT_NUMBER:
+                        self._write_json({"error": "请先登录教务。"}, 401)
+                        return
+                    owner = str(core.STUDENT_NUMBER)
+                    session = SERVICE._smart_session
+                feed = AFFAIRS.list()
+                report = award_lookup.lookup(owner, feed["groups"])
+                with SERVICE.lock:
+                    if not core.is_authenticated or owner != str(core.STUDENT_NUMBER) or session != SERVICE._smart_session:
+                        self._write_json({"error": "账号已变化，核对结果已丢弃。"}, 409)
+                        return
+                    self._write_json({**report, "warning": feed["warning"]})
+                return
+            if parsed.path == "/api/awards/evaluate":
+                self._write_json(awards_rules.evaluate(payload))
+                return
+            if parsed.path == "/api/campus/refresh":
+                if payload:
+                    self._write_json({"error": "同步范围仅限内置的学校公开栏目。"}, 400)
+                    return
+                self._write_json(CAMPUS.snapshot(force=True))
+                return
+            if parsed.path == "/api/campus/saved":
+                try:
+                    self._write_json(CAMPUS.save_item(payload.get("id"), payload.get("revision")))
+                except ValueError:
+                    self._write_json({"error": "请刷新后再收藏有效事项。"}, 400)
+                except OSError:
+                    self._write_json({"error": "收藏无法保存，请检查本机存储。"}, 503)
+                return
             if parsed.path == "/api/login":
-                self._write_json(SERVICE.login(payload))
+                with CAS_LOCK:
+                    result = SERVICE.login(payload)
+                    if result.get("ok"):
+                        # 同一账号重新登录教务时保留已确认的门户会话；换号才清除。
+                        same = bool(CAS is not None and CAS_OWNER
+                                    and CAS_OWNER == str(core.STUDENT_NUMBER or ""))
+                        if not same:
+                            _clear_cas()
+                self._write_json(result)
                 return
             if parsed.path == "/api/logout":
-                self._write_json(SERVICE.logout())
+                with CAS_LOCK:
+                    result = SERVICE.logout()
+                    _clear_cas()
+                self._write_json(result)
                 return
             if parsed.path == "/api/login/cookie":
-                self._write_json(SERVICE.login_with_cookie(payload))
+                with CAS_LOCK:
+                    result = SERVICE.login_with_cookie(payload)
+                    if result.get("ok"):
+                        _clear_cas()
+                self._write_json(result)
                 return
             if parsed.path == "/api/settings":
                 self._write_json(SERVICE.update_settings(payload))
@@ -354,6 +673,8 @@ class RequestHandler(BaseHTTPRequestHandler):
             content_type = "text/css; charset=utf-8"
         elif target.suffix in {".js", ".mjs"}:
             content_type = "application/javascript; charset=utf-8"
+        elif target.suffix == ".png":
+            content_type = "image/png"
         elif target.suffix == ".wasm":
             content_type = "application/wasm"
         elif target.suffix == ".ttf":

@@ -36,6 +36,7 @@ export function createApp() {
   app.start = async () => {
     if (!state.bootstrap) await app.auth.loadBootstrap();
     if (!state.bootstrap.authenticated) return;
+    if (window.location.hash === "#assistant") app.tree.switchTab("assistant");
     applyStoredLayout();
     bindSplitters();
     app.tree.setFilterStatus();

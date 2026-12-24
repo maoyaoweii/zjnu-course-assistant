@@ -8,9 +8,14 @@ import { SmartView } from "../smart/SmartView.jsx";
 import { HomeView } from "../academic/HomeView.jsx";
 import { TermView } from "../term/TermView.jsx";
 import { GradesView } from "../grades/GradesView.jsx";
+import { PlanFilesView } from "../handbook/PlanFilesView.jsx";
 import { TreeView } from "./TreeView.jsx";
 import { TimetableView } from "../timetable/TimetableView.jsx";
 import { AcademicStatusView, activeAcademicFilterCount } from "../academic/AcademicView.jsx";
+import { AwardsView } from "../academic/AwardsView.jsx";
+import { AffairsView } from "../academic/AffairsView.jsx";
+import { EhallView } from "../academic/EhallView.jsx";
+import { AssistantView } from "../academic/AssistantView.jsx";
 import { academicFilterNatures, academicFilterTerms } from "../academic/filters.js";
 import { QueryFilterDialog } from "./QueryFilterDialog.jsx";
 import { ScheduleView } from "../schedule/ScheduleView.jsx";
@@ -122,6 +127,7 @@ export function WorkspaceTabs() {
       <TabsPanel value="home" className="min-h-0 overflow-auto portal-overview"><HomeView /></TabsPanel>
       <TabsPanel value="term" className="flex min-h-0 flex-col overflow-hidden"><TermView /></TabsPanel>
       <TabsPanel value="grades" className="flex min-h-0 flex-col overflow-hidden"><GradesView /></TabsPanel>
+      <TabsPanel value="planfiles" className="flex min-h-0 flex-col overflow-hidden"><PlanFilesView /></TabsPanel>
       <TabsPanel value="tree" className="flex flex-col overflow-hidden">
         <div className="flex shrink-0 items-end gap-0 overflow-x-auto border-b border-border bg-muted/50 px-1.5 pt-0.5">
           {snap.courseTabs.map((tab) => {
@@ -211,6 +217,10 @@ export function WorkspaceTabs() {
         <TimetableView />
       </TabsPanel>
 
+      <TabsPanel value="awards" className="flex flex-col overflow-hidden"><AwardsView /></TabsPanel>
+      <TabsPanel value="affairs" className="flex flex-col overflow-hidden"><AffairsView /></TabsPanel>
+      <TabsPanel value="ehall" className="flex flex-col overflow-hidden"><EhallView /></TabsPanel>
+      <TabsPanel value="assistant" className="flex min-h-0 flex-col overflow-hidden"><AssistantView /></TabsPanel>
       <TabsPanel value="academic" className="flex flex-col overflow-hidden">
         <div className="flex items-center gap-1 toolbar-tight academic-toolbar min-h-[34px] flex-wrap py-[3px] px-1.5 bg-card border-b border-border">
           <Menu open={snap.openMenu === "academic-filter-menu"} onOpenChange={(open) => { state.openMenu = open ? "academic-filter-menu" : null; }}>

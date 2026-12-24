@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { CalendarCheck2, CalendarRange, ChevronLeft, ChevronRight, MapPin, SlidersHorizontal, X } from "lucide-react";
+import { BookOpen, CalendarCheck2, CalendarRange, ChevronLeft, ChevronRight, MapPin, SlidersHorizontal, X } from "lucide-react";
 import { maxWeek, weekdayNames } from "../../shared/constants.js";
 import { requestSlot } from "../smart/slotSearch.js";
 import { state } from "../../app/state.js";
@@ -122,6 +122,7 @@ export function WeekView({ items, year, term, Lessons }) {
   const [choice, choose] = useState(null);
   const [day, setDay] = useState(0);
   const [detail, open] = useState(null);
+  const [findOpen, setFindOpen] = useState(false);
   const touch = useRef(null);
   const view = useRef(null);
   function resetScroll() {
@@ -166,6 +167,17 @@ export function WeekView({ items, year, term, Lessons }) {
 
   return <div className="twk-view" ref={view}>
     <div className="twk-head">
+      <div className="week-heading">
+        <span className="week-mark" aria-hidden="true"><span>{week ? "周次" : "学期"}</span><b>{week || term}</b></span>
+        <div><h2>{dates.length ? monthDay(dates[0])+" – "+monthDay(dates[6]) : week ? "第 "+week+" 周" : "整学期课程"}</h2>
+          <div className="week-facts" role="status">
+            <span>{week ? "全周 "+days.flat().length+" 堂" : scheduled.length+" 条上课记录"}</span>
+            {week>0 && <span>{days.filter(d=>d.length).length} 天有课</span>}
+            {day>0 ? <button type="button" onClick={()=>setDay(0)}>查看全周 <X size={12}/></button> :
+              todayIndex>=0 && <button type="button" onClick={()=>setDay(todayIndex+1)}>今天 {days[todayIndex].length} 堂 <ChevronRight size={13}/></button>}
+          </div>
+        </div>
+      </div>
       <div className="twk-picker">
         <button type="button" aria-label="上一周" disabled={week <= 1} onClick={() => pick(week - 1)}><ChevronLeft size={18} /></button>
         <select aria-label="周次" value={week} onChange={e => pick(Number(e.target.value))}>
@@ -176,6 +188,7 @@ export function WeekView({ items, year, term, Lessons }) {
         <button type="button" aria-label="下一周" disabled={!week || week === lastWeek} onClick={() => pick(week + 1)}><ChevronRight size={18} /></button>
       </div>
       <div className="twk-actions">
+        <button type="button" aria-expanded={findOpen} onClick={()=>setFindOpen(!findOpen)}><BookOpen size={14}/>找课</button>
         <button type="button" aria-pressed={!!current && week === current && !day} disabled={!current} onClick={() => pick(null)}>
           <CalendarCheck2 size={15} />本周</button>
         <button type="button" aria-pressed={!week} onClick={() => pick(week ? 0 : null)}>
@@ -188,19 +201,13 @@ export function WeekView({ items, year, term, Lessons }) {
     {!current && <p className="twk-note">{!monday ? "未设置校历，校准周次后可自动定位本周。" :
       today < monday ? "该学期尚未开始，首周始于 " + monday + "。" : "该学期已结束，可按周回看。"}</p>}
     {note && <p className="twk-note">{note} 下方保留教务课表原排节次。</p>}
-    <div className="twk-find">
+    {findOpen && <div className="twk-find">
       <button type="button" onClick={()=>requestSlot(state,[])}>课表找课</button>
       <button type="button" onClick={()=>requestSlot(state,[[6,0],[7,0]],true)}>周末网课</button>
       <button type="button" onClick={()=>requestSlot(state,[[7,0]],true)}>周日网课</button>
       <span>查本轮选课目录，冲突按本轮已选核对</span>
-    </div>
+    </div>}
     {week > 0 ? <>
-      <div className="twk-context" role="status">
-        <b>{dates.length ? monthDay(dates[0]) + " – " + monthDay(dates[6]) : "第 " + week + " 周"}</b>
-        <span>全周 {days.flat().length} 堂</span>
-        {day > 0 ? <button type="button" onClick={() => setDay(0)}>查看全周 <X size={13} /></button>
-          : todayIndex >= 0 && <button type="button" onClick={() => setDay(todayIndex + 1)}>今天 {days[todayIndex].length} 堂 <ChevronRight size={13} /></button>}
-      </div>
       <div className="twk-body" onTouchStart={e => { touch.current = e.touches.length === 1 ? e.touches[0] : null; }}
         onTouchCancel={() => { touch.current = null; }} onTouchEnd={endSwipe}>
         <DayRibbon days={days} dates={dates} today={today} day={day} select={n => { setDay(n); resetScroll(); }} />

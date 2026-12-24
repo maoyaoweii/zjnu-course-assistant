@@ -20,6 +20,8 @@
 @import "./speed.css";
 @import "./portal.css";
 @import "./phone.css";
+@import "./depth.css";
+@import "./workspace.css";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -52,4 +54,3 @@
     --color-info-foreground: var(--info-foreground);
     --color-info: var(--info);
 }
-

@@ -1,11 +1,10 @@
 /* Handsets: scroll within each workspace and keep actions available without hover. */
 @media (max-width: 640px) {
   #login-overlay {
-    padding: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom));
     scroll-padding-block: 16px 72px;
     overscroll-behavior: contain;
   }
-  #login-overlay section { flex: none; padding: 18px; overflow-wrap: anywhere; }
+  #login-overlay section { flex: none; overflow-wrap: anywhere; }
   #login-overlay :is(button, input) { min-height: 44px; }
   #cookie-input { font-size: 16px; }
 

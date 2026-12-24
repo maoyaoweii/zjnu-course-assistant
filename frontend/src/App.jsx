@@ -3,6 +3,7 @@ import { useAppContext } from "./app/app-context.jsx";
 import { LoginOverlay } from "./features/auth/LoginOverlay.jsx";
 import { AppShell } from "./shell/AppShell.jsx";
 import { ModalLayer } from "./shell/ModalLayer.jsx";
+import { CampusRoute } from "./shell/CampusRoute.jsx";
 
 export default function App() {
   const app = useAppContext();
@@ -14,6 +15,7 @@ export default function App() {
       <LoginOverlay />
       <AppShell />
       <ModalLayer />
+      <CampusRoute />
     </>
   );
 }

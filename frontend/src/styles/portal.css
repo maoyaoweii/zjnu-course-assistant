@@ -5,7 +5,7 @@
 .portal-brand span { background:#67e1ca; color:#09232b; border-radius:9px; width:32px; height:32px; justify-content:center; flex:none; }
 .portal-brand strong { font-size:16px; letter-spacing:.025em; white-space:nowrap; }
 .portal-brand small { border-radius:5px; font-size:11px; padding:2px 6px; color:#b4c6de; background:#233349; }
-.portal-tabs .portal-nav { width:100%; min-height:42px; gap:6px; padding:0 14px; flex:none; justify-content:flex-start; overflow-x:auto; scrollbar-width:thin; background:#101c2d; border-bottom:1px solid #29394d; }
+.portal-tabs .portal-nav { width:100%; min-height:42px; gap:6px; padding:2px 14px; flex:none; flex-wrap:wrap; justify-content:flex-start; overflow:visible; height:auto; background:#101c2d; border-bottom:1px solid #29394d; }
 .portal-nav [data-slot=tabs-tab] { color:#a8b9cf; font-size:13px; height:42px; flex-grow:0; gap:8px; border-radius:0; padding-inline:13px; }
 .portal-nav [data-slot=tabs-tab][data-active] { color:#7be8d1; }
 .portal-nav [data-slot=tabs-tab]:hover { background:#19293e; color:#e2edf8; }
@@ -109,7 +109,30 @@
   .portal-heading .portal-brand { display: none; }
   .portal-heading { position: absolute; right: 0; padding: 1px; height: 38px; z-index: 4; }
   .portal-heading #account-action span { display:none; }
-  .portal-tabs .portal-nav { display:flex; width:calc(100% - 103px); overflow-x:auto; padding:0 4px; min-height:38px; gap:2px; }
+  .portal-tabs .portal-nav { display:flex; width:calc(100% - 220px); overflow-x:auto; padding:0 4px; min-height:38px; gap:2px; }
   .portal-nav [data-slot=tabs-tab] { width:auto; height:36px; min-width:max-content; padding-inline:7px; }
+}
+
+button.hb-launch.campus-entry { color:#8debd8; }
+button.hb-login.campus-entry { background:#103236; border-color:#215750; margin-top:9px; }
+button.hb-login.campus-entry small { color:#afe3dc; }
+button.hb-launch.campus-entry:hover { background:#14433e; }
+@container workspace (max-width: 670px) {
+  .portal-heading #account-action span { display:none; }
+  .portal-heading button.hb-launch { padding-inline:4px; font-size:12px; }
+  .portal-heading button.hb-launch svg, .portal-heading button.hb-launch strong span { display:none; }
+}
+@container workspace (max-width: 380px) {
+  .portal-heading .portal-brand span { display:none; }
+  .portal-heading .portal-brand strong { font-size:13px; letter-spacing:0; }
+  .portal-heading .workspace-controls { gap:1px; padding-inline:0; }
+  .portal-heading { gap:2px; padding-inline:6px; }
+}
+@container workspace (max-width: 320px) {
+  .portal-heading .portal-brand strong { text-overflow:ellipsis; overflow:hidden; }
+}
+@media (max-width: 370px) {
+  #login-overlay button.hb-login { gap:6px; font-size:13px; padding-inline:10px; }
+  #login-overlay button.hb-login small { font-size:11px; }
 }
 

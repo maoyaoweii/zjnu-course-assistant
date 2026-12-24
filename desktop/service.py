@@ -1,5 +1,6 @@
 """Run one private loopback server for the lifetime of the window's stdin pipe."""
 
+import os
 import secrets
 import socket
 import sys
@@ -15,6 +16,7 @@ def offline(event, _args):
 
 
 if "--self-test" in sys.argv:
+    os.environ["ZJNU_CAMPUS_OFFLINE"] = "1"
     sys.addaudithook(offline)
 
 from jwxt.web.server import RequestHandler, SERVICE

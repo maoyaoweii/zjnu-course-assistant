@@ -4,12 +4,21 @@ param(
     [string]$GradleExe,
     [string]$Jdk,
     [switch]$Offline,
+    [switch]$IsolatedBuild,
     [switch]$SkipLint,
     [switch]$TestOnly
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
-$work = Join-Path (Split-Path $root -Parent) 'work/android'
+$signing = Join-Path (Split-Path $root -Parent) 'work/android'
+$work = $signing
+if ($IsolatedBuild) {
+    $work = Join-Path (Split-Path $root -Parent) 'work/android29'
+    # Reuse the local dependency cache read-only without changing the previous staging tree.
+    if (Test-Path -LiteralPath "$signing\gradle\caches\modules-2") {
+        $env:GRADLE_RO_DEP_CACHE = "$signing\gradle\caches"
+    }
+}
 $output = Join-Path (Split-Path $root -Parent) 'outputs'
 if (-not $GradleExe) {
     $gradleFolder = Join-Path $HOME '.gradle/wrapper/dists/gradle-8.8-bin'
@@ -40,9 +49,15 @@ if ($env:HTTPS_PROXY) {
 if (-not (Test-Path "$env:ANDROID_HOME\platforms\android-34\android.jar")) { throw "Android SDK platform 34 is required" }
 $tools = "$env:ANDROID_HOME\build-tools\34.0.0"
 if (-not (Test-Path "$tools\apksigner.bat")) { throw "Android SDK Build Tools 34.0.0 required" }
-$keystore = Join-Path $work 'assistant.p12'
-$secret = Join-Path $work 'assistant.dpapi'
-$previous = Join-Path $output '浙师大综合教务助手-2.6.0.apk'
+$keystore = Join-Path $signing 'assistant.p12'
+$secret = Join-Path $signing 'assistant.dpapi'
+if ($IsolatedBuild -and (-not (Test-Path -LiteralPath $keystore) -or -not (Test-Path -LiteralPath $secret))) {
+    throw 'The isolated build requires an existing signing identity.'
+}
+$previous = Join-Path $output '浙师大综合教务助手-2.7.0.apk'
+if (-not (Test-Path -LiteralPath $previous -PathType Leaf)) {
+    $previous = Join-Path $output '浙师大综合教务助手-2.6.0.apk'
+}
 if (-not (Test-Path -LiteralPath $previous -PathType Leaf)) {
     $previous = Join-Path $output '浙师大综合教务助手-2.5.2.apk'
 }
@@ -75,10 +90,14 @@ try {
     [IO.Directory]::CreateDirectory($leaseTests) | Out-Null
     & "$Jdk\bin\javac.exe" -encoding UTF-8 -d $leaseTests `
         'src/main/java/cn/local/zjnu/assistant/WatchLease.java' `
-        'src/test/java/cn/local/zjnu/assistant/WatchLeaseTest.java'
-    if ($LASTEXITCODE) { throw 'Watch test compilation failed' }
+        'src/test/java/cn/local/zjnu/assistant/WatchLeaseTest.java' `
+        'src/main/java/cn/local/zjnu/assistant/CampusLinks.java' `
+        'src/test/java/cn/local/zjnu/assistant/CampusLinksTest.java'
+    if ($LASTEXITCODE) { throw 'Host test compilation failed' }
     & "$Jdk\bin\java.exe" -ea -cp $leaseTests cn.local.zjnu.assistant.WatchLeaseTest
     if ($LASTEXITCODE) { throw 'Watch lease test failed' }
+    & "$Jdk\bin\java.exe" -ea -cp $leaseTests cn.local.zjnu.assistant.CampusLinksTest
+    if ($LASTEXITCODE) { throw 'Campus link test failed' }
     if (-not (Test-Path -LiteralPath $secret)) {
         if (Test-Path -LiteralPath $keystore) { throw 'Existing key is missing its DPAPI secret. Restore it before building.' }
         $password = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
@@ -94,8 +113,9 @@ try {
     }
     & $uv run --project $root --no-sync python stage.py $work
     if ($LASTEXITCODE) { throw 'Python staging failed' }
-    $options = @("--project-cache-dir", "$work\cache", "-Pstage=$work", "-PuvPath=$uv", "--console", "plain",
+    $options = @("--project-cache-dir", "$work\cache", "-Pstage=$work", "-PkeyStorePath=$keystore", "-PuvPath=$uv", "--console", "plain",
                  "--max-workers", "10", "-Dorg.gradle.jvmargs=-Xmx2048m -Duser.home=$work")
+    if ($IsolatedBuild) { $options += '--no-daemon' }
     if ($Offline) { $options += '--offline' }
     if ($SkipLint) { $options += @('-x', 'lintVitalRelease') }
     & $GradleExe @options assembleRelease
@@ -104,8 +124,8 @@ try {
     & "$tools\apksigner.bat" verify --verbose $apk
     if ($LASTEXITCODE) { throw 'Invalid signature' }
     $badging = & "$tools\aapt.exe" dump badging $apk
-    if ($LASTEXITCODE -or -not ($badging -match "^package: name='cn\.local\.zjnu\.assistant' versionCode='29' versionName='2\.7\.0'")) {
-        throw 'Expected cn.local.zjnu.assistant version 2.7.0 (29).'
+    if ($LASTEXITCODE -or -not ($badging -match "^package: name='cn\.local\.zjnu\.assistant' versionCode='31' versionName='2\.9\.0'")) {
+        throw 'Expected cn.local.zjnu.assistant version 2.9.0 (31).'
     }
     if ($previousDigest -and (Get-AssistantSigningDigest $apk) -ne $previousDigest) {
         throw 'Signing certificate differs from the previous release. Cannot install as an update.'
@@ -116,7 +136,7 @@ try {
     if ($LASTEXITCODE) { throw 'Offline APK integration checks failed' }
     if (-not $TestOnly) {
         [IO.Directory]::CreateDirectory($output) | Out-Null
-        $target = Join-Path $output '浙师大综合教务助手-2.7.0.apk'
+        $target = Join-Path $output '浙师大综合教务助手-2.9.0.apk'
         Copy-Item -LiteralPath $apk -Destination $target -Force
         Get-FileHash -LiteralPath $target -Algorithm SHA256
     }

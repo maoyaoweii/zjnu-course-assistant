@@ -131,6 +131,7 @@ internal sealed class Service : IDisposable
             string text = Get(path, expected != HttpStatusCode.Forbidden, 4000);
             bool valid = path == "/" ? text.Contains("<html") :
                 path == ClosePath ? text == "\"idle\"" :
+                path == "/api/campus" ? text.Contains("开题报告模板") && text.Contains("双创网课") :
                 Regex.IsMatch(text, @"""authenticated""\s*:\s*false");
             if (expected != HttpStatusCode.OK || !valid)
                 throw new InvalidDataException("Unexpected response from " + path);
@@ -437,8 +438,19 @@ internal sealed class AcademicWindow : Form
             browser.Settings.IsWebMessageEnabled = true;
             browser.Settings.IsSwipeNavigationEnabled = false;
             browser.Settings.IsZoomControlEnabled = true;
-            browser.NewWindowRequested += (s, e) => e.Handled = true;
             var home = service.Origin.AbsoluteUri;
+            browser.NewWindowRequested += (s, e) =>
+            {
+                e.Handled = true;
+                if (!e.IsUserInitiated || !WatchState.IsHome(home, browser.Source) ||
+                    !WatchState.IsCampusLink(e.Uri)) return;
+                try { Process.Start(new ProcessStartInfo(e.Uri) { UseShellExecute = true }); }
+                catch (Exception)
+                {
+                    MessageBox.Show(this, "无法打开系统浏览器，请复制官网地址后访问。", Product.Name,
+                                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+            };
             browser.NavigationStarting += (s, e) =>
             {
                 e.Cancel = !WatchState.IsHome(home, e.Uri);
@@ -605,6 +617,8 @@ internal static class Program
                     service.CheckPlanner();
                     service.Check("/api/bootstrap");
                     service.Check("/api/bootstrap", HttpStatusCode.Forbidden);
+                    service.Check("/api/campus");
+                    service.Check("/api/campus", HttpStatusCode.Forbidden);
                     service.Check(Service.ClosePath);
                     service.Check(Service.ClosePath, HttpStatusCode.Forbidden);
                     service.Check("/api/grades", HttpStatusCode.Unauthorized);

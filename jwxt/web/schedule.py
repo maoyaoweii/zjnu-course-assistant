@@ -1822,6 +1822,8 @@ class ScheduleMixin:
         with self.lock:
             self._require_auth()
             self._ensure_schedule_state()
+            if (self.timetable_cache or {}).get("readonly"):
+                raise ValueError("当前课表为只读的已发布学期课表，无法自动选课。请在选课开放时登录并刷新本轮已选后再试。")
             payload = payload or {}
             mode = payload.get("mode")
             if mode not in ("select", "grab"):

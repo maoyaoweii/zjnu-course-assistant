@@ -182,3 +182,26 @@ class TermMixin:
 
     def fetch_exams(self, year: str, term: str, refresh: bool = False):
         return self._fetch_term(year, term, refresh, "exams", self._published_exams)
+
+    def fetch_student_info(self, refresh: bool = False):
+        """读取教务学期课表返回的 xsxx（姓名/学号/班级等），供自动填写。"""
+        with self.lock:
+            self._require_auth()
+            cache = getattr(self, "_student_info_cache", None)
+            if cache and cache[0] == self.mod.STUDENT_NUMBER and not refresh:
+                return cache[1]
+            year, term = self.mod.published_term_label()
+            data = self._term_request(_TIMETABLE, "学期课表", {"xnm": year, "xqm": _TERM_CODES.get(term, "3")})
+            xsxx = data.get("xsxx") or {}
+            _verify_student(xsxx, self.mod.STUDENT_NUMBER)
+            out = {
+                "college": _text(xsxx, "JGMC", "XYMC"),
+                "major": _text(xsxx, "ZYMC"),
+                "name": str(xsxx.get("XM") or "").strip(),
+                "studentNumber": str(xsxx.get("XH") or "").strip(),
+                "className": str(xsxx.get("BJMC") or "").strip(),
+                "majorId": str(xsxx.get("ZYH_ID") or "").strip(),
+                "gradeId": str(xsxx.get("NJDM_ID") or "").strip(),
+            }
+            self._student_info_cache = (self.mod.STUDENT_NUMBER, out)
+            return out

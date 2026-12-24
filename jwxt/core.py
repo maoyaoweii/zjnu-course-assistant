@@ -648,6 +648,94 @@ def parse_sksj_to_slots(sksj_str):
     return parse_sksj_details(sksj_str)[0]
 
 
+def _period_ranges(text):
+    """Parse "3-4节" / "第1,2节" / "5" style period text into [(start, end)]."""
+    cleaned = re.sub(r"[第节\\s]", "", str(text or ""))
+    blocks = []
+    for part in re.split(r"[,;、，；]", cleaned):
+        match = _SLOT_RANGE.fullmatch(part.strip())
+        if not match:
+            continue
+        start = int(match[1])
+        end = int(match[2] or match[1])
+        if 1 <= start <= end <= 24:
+            blocks.append((start, end))
+    return blocks
+
+
+def term_timetable_to_timetable(term_items, year, term):
+    """Convert the published term timetable (xskbcx, readable after course selection
+    closes) into the weekly grid shape. Read-only fallback: no ids needed for selecting.
+    """
+    entries = []
+    seen_course = set()
+    for item in term_items or []:
+        day = item.get("weekday") or 0
+        text = str(item.get("periods") or "")
+        slots = set()
+        weeks = item.get("weeks") or []
+        if 1 <= day <= 7:
+            for start, end in _period_ranges(text):
+                for period in range(start, end + 1):
+                    for week in weeks:
+                        slots.add((week, day, period))
+        day_label = "周" + "一二三四五六日"[day - 1] if 1 <= day <= 7 else ""
+        entries.append({
+            "name": item.get("name") or "",
+            "categoryId": "",
+            "kchId": item.get("code") or "",
+            "jxbId": "",
+            "doJxbId": "",
+            "classNo": "",
+            "creditText": "",
+            "creditValue": None,
+            "cxbj": "0",
+            "kklxmc": "",
+            "zixf": "0",
+            "sxbj": "1",
+            "sfktk": "0",
+            "teacherName": item.get("teacher") or "",
+            "teacherTitle": "",
+            "location": item.get("location") or "",
+            "sksj": " ".join(v for v in (day_label,
+                ("第" + text + "节" if text else ""),
+                item.get("weeksText") or "") if v),
+            "slots": sorted(slots),
+            "timeComplete": bool(slots),
+            "rawData": None,
+        })
+        if item.get("code"):
+            seen_course.add(item.get("code"))
+    return {
+        "entries": entries,
+        "selectedCourseIds": sorted(seen_course),
+        "selectedClassIds": [],
+        "selectedDoJxbIds": [],
+        "maxCredit": 32.0,
+        "currentCredit": 0.0,
+        "readonly": True,
+        "source": "published",
+        "termLabel": f"{year}-{term}",
+    }
+
+
+def published_term_label():
+    """Year/term of the published timetable. Prefer the selection page context;
+    fall back to the current calendar term when the selection context is empty
+    (e.g. course selection is closed, so the index page never fills xkxnm/xkxqm)."""
+    yn = re.sub(r"\D", "", str(xkxnm or ""))
+    if len(yn) >= 4:
+        return yn[:4], ("1" if str(xkxqm) == "3" else "2")
+    from datetime import date
+    today = date.today()
+    month = today.month
+    if month >= 8:
+        return str(today.year), "1"
+    if month == 1:
+        return str(today.year - 1), "1"
+    return str(today.year - 1), "2"
+
+
 def _login_read(url, stage, referrer=None, *, submitted=False):
     # One retry for transient failures on idempotent reads only.
     headers = {**header, **({"Referer": referrer} if referrer else {})}
@@ -1281,7 +1369,87 @@ def merge_class_data(class_list_req, course_info_list):
     return final_data
 
 
+def _candidate_terms():
+    """候选学年学期：当前自然学年 + 相邻学年，学期用朝晖码 3(第1学期)/12(第2学期)。"""
+    from datetime import date
+    today = date.today()
+    year = today.year
+    terms = []
+    for y in (year, year - 1, year + 1):
+        for q in ("3", "12"):
+            terms.append((str(y), q))
+    return terms
+
+
+def _query_choosed(xnm, xqm, log_func=None):
+    data = {
+        "jg_id": jg_id,
+        "njdm_id": njdm_id,
+        "zyfx_id": zyfx_id,
+        "bh_id": bh_id,
+        "xz": xz,
+        "ccdm": ccdm,
+        "xqh_id": xqh_id,
+        "xkxnm": str(xnm),
+        "xkxqm": str(xqm),
+        "xkly": xkly,
+    }
+    response = http_post(
+        url=base_url + "/jwglxt/xsxk/zzxkyzb_cxZzxkYzbChoosedDisplay.html?gnmkdm=N253512",
+        data=data,
+        timeout=REQ_TIMEOUT["choosed_list"],
+    )
+    items = response_json(response, "已选课程列表")
+    if not isinstance(items, list) or any(not isinstance(row, dict) for row in items):
+        raise JwxtError("已选课程列表格式异常，请重新加载课表")
+    return items
+
+
+def _rows_in_selection_window(items):
+    """isInxksj=1 表示该课处于「选课时间」内，即本轮选课。空列表视为不在窗口。"""
+    for row in items:
+        if str(row.get("isInxksj")) == "1":
+            return True
+    return False
+
+
+def _term_order(xqm):
+    return 2 if str(xqm) == "12" else 1
+
+
+def detect_selection_term(log_func=None):
+    """定位「本轮选课」学期。
+
+    优先返回 isInxksj=1（正处于选课时间）的学期；
+    若选课窗口已关闭（isInxksj 全为 0），退回「有选课记录中最靠后的学期」=
+    最近一轮选课的目标学期（例如秋季学期正在选下一年春季课）。
+    只在探测到非空已选列表时才返回，避免把空学期当成本轮。
+    """
+    found = []
+    for xnm, xqm in _candidate_terms():
+        try:
+            items = _query_choosed(xnm, xqm, log_func)
+        except Exception:
+            continue
+        if not items:
+            continue
+        found.append((str(xnm), str(xqm), items))
+    if not found:
+        return None
+    # 1) 正在选课的学期最优先
+    for xnm, xqm, items in found:
+        if _rows_in_selection_window(items):
+            if log_func:
+                log_func(f"本轮选课学期: {xnm} 第{qm_label(xqm)}学期（选课中），已选 {len(items)} 门")
+            return xnm, xqm
+    # 2) 窗口关闭时，取最靠后的学期作为最近一轮选课
+    xnm, xqm, items = max(found, key=lambda t: (int(t[0]), _term_order(t[1])))
+    if log_func:
+        log_func(f"本轮选课学期: {xnm} 第{qm_label(xqm)}学期（最近一轮），已选 {len(items)} 门")
+    return xnm, xqm
 def fetch_choosed_list(log_func=None, debug_func=None):
+    """单次读取「已选课程列表」，使用当前 xkxnm/xkxqm 上下文（不做学期探测）。
+    学期定位由 detect_selection_term() 在显示层完成。"""
     data = {
         "jg_id": jg_id,
         "njdm_id": njdm_id,
@@ -1312,6 +1480,8 @@ def fetch_choosed_list(log_func=None, debug_func=None):
             log_func(f"获取已选课程失败: {exc}")
         raise JwxtError("获取已选课程失败，请重新加载课表") from exc
 
+def qm_label(xqm):
+    return "1" if str(xqm) == "3" else ("2" if str(xqm) == "12" else str(xqm))
 
 def _extract_hidden_inputs(text: str) -> dict:
     values = {}

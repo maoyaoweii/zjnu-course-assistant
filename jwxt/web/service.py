@@ -7,11 +7,13 @@ import json
 from urllib.parse import urlsplit
 
 from jwxt import core
+from jwxt.web import awards as awards_rules
 from jwxt.web.grab import GrabTaskMixin
 from jwxt.web.schedule import ScheduleMixin
 from jwxt.web.grades import GradesMixin
 from jwxt.web.term import TermMixin
 from jwxt.web.smart_read import SmartReadMixin
+from jwxt.web.session_store import SESSION_STORE
 
 LOGIN_URL = "https://jwxt.zjnu.edu.cn"
 
@@ -183,7 +185,7 @@ class JWXTWebService(GrabTaskMixin, ScheduleMixin, GradesMixin, TermMixin, Smart
             if authenticated:
                 try:
                     categories = self.fetch_categories(refresh=False)
-                    timetable = self.fetch_timetable(refresh=False)
+                    timetable = self.timetable_for_display(refresh=False)
                     tree = self.tree_state()
                 except core.SessionExpiredError as exc:
                     # 会话已在服务端失效：不要直接 500/401，回到登录页并告知原因。
@@ -194,9 +196,13 @@ class JWXTWebService(GrabTaskMixin, ScheduleMixin, GradesMixin, TermMixin, Smart
                     timetable = None
                     tree = {"items": []}
                 except (core.JwxtError, OSError):
-                    load_warning = "暂时无法同步选课数据，请稍后刷新课表和课程列表。"
-                    self._log_warn(load_warning)
-                    timetable = None
+                    timetable = self._published_timetable_fallback()
+                    if timetable:
+                        load_warning = timetable.get("warning")
+                        self._log_warn("选课数据暂不可用，已改用学校已发布学期课表显示")
+                    else:
+                        load_warning = "暂时无法同步选课数据，请稍后刷新课表和课程列表。"
+                        self._log_warn(load_warning)
             return {
                 "addressChoices": [
                     {"id": choice_id, "url": url, "description": desc}
@@ -230,6 +236,7 @@ class JWXTWebService(GrabTaskMixin, ScheduleMixin, GradesMixin, TermMixin, Smart
         self.mod.is_authenticated = False
         self.mod.PASSWORD = ""
         self.mod.STUDENT_NUMBER = ""
+        self._student_info_cache = None
         self._new_smart_session()
         self.big_list_cache = []
         self.course_info_cache = {}
@@ -246,11 +253,48 @@ class JWXTWebService(GrabTaskMixin, ScheduleMixin, GradesMixin, TermMixin, Smart
             del self.schedule_candidates
         self._ensure_schedule_state()
 
+    def _save_jwxt_session(self):
+        """把当前教务 cookie 存到本机（不存密码），重启后免登录。"""
+        try:
+            cookies = SESSION_STORE.dump_cookies(self.mod.sess.cookies)
+            if cookies:
+                SESSION_STORE.set("jwxt", {
+                    "cookies": cookies,
+                    "studentNumber": getattr(self.mod, "STUDENT_NUMBER", ""),
+                    "baseUrl": getattr(self.mod, "base_url", LOGIN_URL),
+                    "savedAt": int(time.time()),
+                })
+        except Exception:
+            pass
+
+    def restore_saved_session(self):
+        """启动时恢复上次教务登录态。返回是否恢复了 cookie。"""
+        data = SESSION_STORE.get("jwxt") or {}
+        cookies = data.get("cookies") or []
+        if not cookies:
+            return False
+        try:
+            self.mod.sess.cookies.clear()
+            SESSION_STORE.restore_cookies(self.mod.sess.cookies, cookies)
+            number = str(data.get("studentNumber") or "")
+            if number:
+                setattr(self.mod, "STUDENT_NUMBER", number)
+            setattr(self.mod, "base_url", str(data.get("baseUrl") or LOGIN_URL))
+            setattr(self.mod, "is_authenticated", True)
+            self._log_info("已恢复上次教务登录态，直接使用（如失效请重新登录）")
+            return True
+        except Exception:
+            return False
+
     def logout(self):
         with self.lock:
             self._reset_account_data()
             self.mod.reset_runtime_state()
             self.mod.sess.cookies.clear()
+            try:
+                SESSION_STORE.clear("jwxt")
+            except Exception:
+                pass
             self._publish_event("logout", {})
             return {"ok": True}
 
@@ -310,6 +354,7 @@ class JWXTWebService(GrabTaskMixin, ScheduleMixin, GradesMixin, TermMixin, Smart
                 timetable = None
                 tree = {"items": []}
             self._new_smart_session()
+            self._save_jwxt_session()
             return {
                 "ok": True,
                 "message": "登录成功",
@@ -431,6 +476,7 @@ class JWXTWebService(GrabTaskMixin, ScheduleMixin, GradesMixin, TermMixin, Smart
                 timetable = None
                 tree = {"items": []}
             self._new_smart_session()
+            self._save_jwxt_session()
             return {
                 "ok": True,
                 "message": "Cookie 登录成功",
@@ -933,6 +979,114 @@ class JWXTWebService(GrabTaskMixin, ScheduleMixin, GradesMixin, TermMixin, Smart
                 f"已选课程加载完成: {len(entries)} 门，学分 {current_credit:.1f}/{max_credit:.1f}"
             )
             return self.timetable_cache
+
+    def _published_timetable_fallback(self):
+        """选课关闭或本轮已选读取失败时，用学校已发布学期课表(xskbcx)生成只读周课表。
+
+        选课接口(xsxk)在选课期结束后可能无数据或报错，但学期课表与选课无关，
+        仍然可以读取，用它兜底可避免课表看起来像「没课了」。"""
+        label = self.mod.published_term_label()
+        if not label:
+            return None
+        year, term = label
+        try:
+            result = self.fetch_term_timetable(year, term, refresh=False)
+        except Exception:  # 兜底尽力而为：任何失败都退回“无兜底”，不影响主流程
+            return None
+        items = result.get("items") or []
+        if not items:
+            return None
+        timetable = self.mod.term_timetable_to_timetable(items, year, term)
+        if not timetable["entries"]:
+            return None
+        timetable["warning"] = "选课已关闭或选课数据暂不可用，以下为学校已发布的学期课表（只读）。"
+        return timetable
+
+    def timetable_for_display(self, refresh: bool = False):
+        """展示用课表（本轮已选）：先定位当前处于选课窗口的学期，再按该学期读取；
+        读取失败或选课期外无法定位时，退回学校已发布学期课表的只读视图。"""
+        try:
+            if not str(self.mod.xkxnm or "").strip():
+                term = self.mod.detect_selection_term(self._log_renderable)
+                if term:
+                    self.mod.xkxnm, self.mod.xkxqm = term
+            self.timetable_cache = None if refresh else self.timetable_cache
+            table = self.fetch_timetable(refresh=refresh)
+        except (core.JwxtError, OSError):
+            fallback = self._published_timetable_fallback()
+            if fallback:
+                self._log_warn("选课数据暂不可用，已改用学校已发布学期课表显示")
+                return fallback
+            raise
+        if not table.get("entries") and not str(self.mod.xkxqm or "").strip():
+            fallback = self._published_timetable_fallback()
+            if fallback:
+                return fallback
+        return table
+
+    def form_profile(self):
+        """自动填写用的个人信息（姓名/学号/班级/年级/绩点），来自教务已登录数据。"""
+        with self.lock:
+            self._require_auth()
+            info = {}
+            try:
+                info = self.fetch_student_info()
+            except Exception:
+                info = {}
+            summary = {}
+            try:
+                summary = (self.fetch_academic_status(refresh=False, tree_only=True) or {}).get("summary") or {}
+            except Exception:
+                summary = {}
+            derived = awards_rules.derive_profile(self.mod.STUDENT_NUMBER, summary).get("derived", {})
+            number = str(info.get("studentNumber") or self.mod.STUDENT_NUMBER or "")
+            fields = []
+
+            def add(label, value):
+                v = str(value or "").strip()
+                if v:
+                    fields.append({"label": label, "value": v})
+
+            add("姓名", info.get("name"))
+            add("学号", number)
+            add("班级", info.get("className"))
+            add("学院", info.get("college"))
+            add("专业", info.get("major"))
+            add("年级", derived.get("grade"))
+            add("绩点", derived.get("gpa") or summary.get("serverGpa"))
+            if summary.get("planPassedCourses") is not None:
+                add("已通过课程数", summary.get("planPassedCourses"))
+            if summary.get("planStudyingCourses") is not None:
+                add("在修课程数", summary.get("planStudyingCourses"))
+            return {"fields": fields, "studentNumber": number, "gpa": derived.get("gpa") or summary.get("serverGpa") or ""}
+
+    def awards_auto_profile(self):
+        """评优评先自动填充：从已登录的教务会话读取学号与学业概要，推导可自动项。
+        只读、只导可确认项；综测排名/签约/违纪无法从教务取得，保持未知。"""
+        with self.lock:
+            self._require_auth()
+            summary = {}
+            try:
+                data = self.fetch_academic_status(refresh=False, tree_only=True)
+                summary = data.get("summary") or {}
+            except Exception:
+                summary = {}
+            return awards_rules.derive_profile(self.mod.STUDENT_NUMBER, summary)
+
+    def my_plan(self):
+        """我的培养方案（从教务系统学业数据直接摘录，供软件内阅读，不依赖被 IP 墙的网页）。"""
+        with self.lock:
+            self._require_auth()
+            data = self.fetch_academic_status(refresh=False, tree_only=True)
+            nodes = data.get("nodes") or []
+            def pick(n):
+                return {"name": n.get("name"), "earnedCredit": n.get("earnedCredit"),
+                        "requiredCredit": n.get("requiredCredit"), "passed": n.get("passed"),
+                        "isLeaf": n.get("isLeaf"),
+                        "children": [pick(c) for c in (n.get("children") or [])]}
+            return {"summary": data.get("summary") or {},
+                    "nodes": [pick(n) for n in nodes],
+                    "source": "教务系统 · 学业情况（培养方案执行计划）"}
 
     def fetch_academic_course_basic_info(self, kch_id: str):
         with self.lock:

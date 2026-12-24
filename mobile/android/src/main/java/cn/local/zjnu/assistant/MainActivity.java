@@ -4,6 +4,7 @@ import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
@@ -72,6 +73,8 @@ public final class MainActivity extends Activity {
                 if (!Python.isStarted()) Python.start(new AndroidPlatform(getApplicationContext()));
                 Python.getInstance().getModule("os").get("environ").callAttr("__setitem__",
                     "ZJNU_HANDBOOK_DIR", getFilesDir().getAbsolutePath() + "/handbooks");
+                Python.getInstance().getModule("os").get("environ").callAttr("__setitem__",
+                    "ZJNU_CAMPUS_DIR", getFilesDir().getAbsolutePath() + "/campus");
                 int preferred = getPreferences(MODE_PRIVATE).getInt("loopbackPort", 0);
                 String address = Python.getInstance().getModule("android_server").callAttr("start", preferred).toString();
                 String[] pair = address.split(":", 2);
@@ -127,7 +130,21 @@ public final class MainActivity extends Activity {
             }
 
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
-                return !req.isForMainFrame() || !trusted(req.getUrl());
+                if (!req.isForMainFrame()) return true;
+                if (trusted(req.getUrl())) return false;
+                // Keep external pages out of the authenticated WebView and its message port.
+                String current = view.getUrl();
+                if (web == view && !failed && resumed && current != null && trusted(Uri.parse(current))
+                        && CampusLinks.canOpen(req.getUrl().toString(), req.hasGesture(),
+                            req.isRedirect(), req.getMethod())) {
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, req.getUrl())
+                            .addCategory(Intent.CATEGORY_BROWSABLE));
+                    } catch (ActivityNotFoundException | SecurityException ex) {
+                        toast("无法在外部打开学校网站，请检查浏览器是否可用。");
+                    }
+                }
+                return true;
             }
 
             @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest req) {
@@ -148,7 +165,8 @@ public final class MainActivity extends Activity {
                 String current = view.getUrl();
                 if (web != view || failed || current == null || !trusted(Uri.parse(url))
                         || !trusted(Uri.parse(current))) return;
-                enablePagePort(origin, token);
+                // A same-document hash change can fire onPageFinished again.
+                if (pagePort == null) enablePagePort(origin, token);
                 view.postDelayed(() -> {
                     if (web != view || failed || view.getProgress() != 100) return;
                     view.evaluateJavascript("(function(){var a=document.getElementById('app'); return !!(window.MonacoEnvironment || (a && a.firstElementChild));})()",

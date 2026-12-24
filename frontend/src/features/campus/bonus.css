@@ -1,0 +1,34 @@
+.cb-tool { padding:clamp(13px,2.8vw,23px); border:1px solid #30535d; border-radius:14px; background:linear-gradient(125deg,#132e38,#131f30 60%); color:#ebf6ff; font-size:14px; line-height:1.6; min-width:0 }
+.cb-tool .cb-head,.cb-tool .cb-head h3,.cb-tool .cb-check { display:flex; align-items:center; gap:8px }
+.cb-tool .cb-head { flex-wrap:wrap }
+.cb-tool .cb-head h3 { margin:0 auto 0 0; font-size:16px }
+.cb-tool .cb-head svg,.cb-tool summary { color:#8ee6d0 }
+.cb-tool .cb-head button { padding:5px 9px; background:#203a49; border:1px solid #345562; border-radius:7px; color:#b9f6e9; min-height:36px; font-size:13px; cursor:pointer }
+.cb-tool p { color:#afc6d9; font-size:13px; margin-top:9px; overflow-wrap:anywhere }
+.cb-tool .cb-hint { color:#f6cf92 }
+.cb-tool .cb-inputs,.cb-tool .cb-summary { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr)); gap:12px; margin:15px 0 }
+.cb-tool .cb-inputs label { display:grid; min-width:0; gap:5px; font-size:13px; color:#cce0ee }
+.cb-tool .cb-inputs :is(select,input) { width:100%; min-width:0; background:#0e1d2a; color:#ebf6ff; padding:7px 9px; min-height:40px; border:1px solid #3a576c; border-radius:8px; font-size:14px; text-overflow:ellipsis }
+.cb-tool .cb-check { cursor:pointer; font-size:13px; margin-top:12px; min-height:32px }
+.cb-tool .cb-check input { flex:none; width:17px; height:17px; accent-color:#78e4ca }
+.cb-tool .cb-summary { grid-template-columns:repeat(auto-fit,minmax(min(122px,100%),1fr)); gap:8px }
+.cb-tool .cb-summary div { display:grid; gap:3px; padding:11px; border-radius:9px; background:#10212e; color:#b1cdde; font-size:12px }
+.cb-tool .cb-summary strong { font-size:17px; color:#8bead5; font-variant-numeric:tabular-nums }
+.cb-tool details { margin-top:14px; border-top:1px solid #30445a; padding-top:11px }
+.cb-tool summary { font-size:13px; cursor:pointer }
+.cb-tool :focus-visible { outline:2px solid #8fe1d1; outline-offset:2px }
+@media (max-width:640px) { .cb-tool .cb-inputs input { font-size:16px } }
+
+
+.cb-credit { margin-top: 16px; border-top: 1px solid var(--border, #e5e7eb); padding-top: 12px; }
+.cb-credit h3 { font-size: 14px; margin: 0 0 4px; }
+.cb-credit h4 { font-size: 13px; margin: 12px 0 4px; color: var(--foreground, #111827); }
+.cb-credit-soft { font-size: 12px; color: var(--muted-foreground, #6b7280); margin: 0 0 8px; }
+.cb-credit-soft-card { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 8px; padding: 8px 10px; }
+.cb-credit-soft-card strong { font-size: 13px; }
+.cb-credit-soft-card small { flex-basis: 100%; font-size: 11.5px; color: #475569; }
+.cb-credit-pill { display: inline-block; font-size: 12px; font-weight: 600; color: #1d4ed8; background: #dbeafe; border-radius: 999px; padding: 1px 9px; white-space: nowrap; }
+.cb-credit-group table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.cb-credit-group th, .cb-credit-group td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--border, #eef0f3); vertical-align: top; }
+.cb-credit-group th { font-weight: 600; color: var(--muted-foreground, #6b7280); }
+.cb-credit-group td:last-child { text-align: right; white-space: nowrap; }

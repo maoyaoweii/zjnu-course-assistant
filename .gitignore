@@ -18,6 +18,10 @@ node_modules/
 # Local state and OS files
 .DS_Store
 .jwxt_credentials.json
+sessions.json
+sessions.tmp
+undefined/
+%SystemDrive%/
 .ruff_cache/
 
 # Docs artifacts
